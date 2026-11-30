@@ -176,8 +176,8 @@
 
     <label>Output Video Quality (Set before generating & downloading):</label>
     <select id="qualitySelect">
-      <option value="1080">1080p Full HD — High Bitrate (8 Mbps)</option>
-      <option value="720" selected>720p HD — Balanced Speed & Quality (4 Mbps)</option>
+      <option value="1080">1080p Full HD — High Bitrate (6 Mbps)</option>
+      <option value="720" selected>720p HD — Balanced Speed & Quality (3.5 Mbps)</option>
       <option value="480">480p SD — Fast Mobile Render / Small File (1.5 Mbps)</option>
     </select>
 
@@ -371,9 +371,9 @@
       return new Uint8Array(out);
     }
 
-    // --- Single-Call Gemini TTS (1 request = entire multi-speaker dialogue!) ---
-    async function generateSingleGeminiAudio(apiKey, audioCtx, promptText, voiceConfigs) {
-      const ttsModels = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"];
+    // --- Single-Call Gemini TTS with Exact speechMetadata Per Turn ---
+    async function generateSingleGeminiAudio(apiKey, audioCtx, contentParts, voiceConfigs) {
+      const ttsModels = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
       let lastErr = "";
 
       const speechConfig = voiceConfigs.length > 1
@@ -398,7 +398,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: promptText }] }],
+              contents: [{ parts: contentParts }],
               generationConfig: {
                 responseModalities: ["AUDIO"],
                 speechConfig
@@ -427,7 +427,7 @@
       throw new Error(lastErr);
     }
 
-    // --- Voice Audition Preview (Uses Gemini TTS 1-line sample so you hear the REAL Indian Hinglish voice) ---
+    // --- Voice Audition Preview (Single Speaker) ---
     async function previewSelectedVoice(selectEl, btnEl, sampleLine) {
       const apiKey = apiKeyInput.value.trim();
       if (!apiKey) return alert("Paste your Google AI Studio API key first.");
@@ -442,8 +442,8 @@
 
       try {
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
-        const prompt = `Speak in an authentic Indian Hinglish accent (${preset.style}): "${textToSpeak}"`;
-        const buf = await generateSingleGeminiAudio(apiKey, audioCtx, prompt, [{ voiceName: preset.geminiVoice }]);
+        const parts = [{ text: `Speak in an authentic Indian Hinglish accent (${preset.style}): ${textToSpeak}` }];
+        const buf = await generateSingleGeminiAudio(apiKey, audioCtx, parts, [{ voiceName: preset.geminiVoice }]);
         const src = audioCtx.createBufferSource();
         src.buffer = buf;
         src.connect(audioCtx.destination);
@@ -608,7 +608,7 @@ Rules:
       });
     }
 
-    // --- Robust Video + Audio Muxer (Produces clean playable & downloadable video on Android/Desktop) ---
+    // --- Robust Video + Audio Muxer ---
     async function renderFinalVideoBlob(videoFile, dubbedAudioBuffer, targetHeight, onProgress) {
       const qualitySettings = {
         "1080": { maxH: 1080, bitrate: 6_000_000 },
@@ -648,7 +648,6 @@ Rules:
               ...dest.stream.getAudioTracks()
             ]);
 
-            // Pick the most reliable codec supported by this specific browser
             const candidateMimes = [
               "video/mp4;codecs=avc1,mp4a.40.2",
               "video/mp4",
@@ -699,7 +698,6 @@ Rules:
               }, 250);
             };
 
-            // Request data every 500ms so mobile Chrome never drops frames into memory
             recorder.start(500);
             await videoEl.play();
             dubSource.start(0);
@@ -739,7 +737,6 @@ Rules:
         setProgress(25, "Generating multi-speaker Indian Hinglish voice track (1 API call)...");
         setLog("Synthesizing all characters in a single multi-speaker Hinglish pass...");
 
-        // Map up to 2 primary speakers for Gemini Multi-Speaker TTS (1 single request for the whole video!)
         const uniqueChars = [...new Set(turns.map((t) => t.character_id))];
         const speakerVoiceConfigs = uniqueChars.slice(0, 2).map((cid, idx) => {
           const preset = VOICE_PRESETS[charVoiceMap[cid] || "casual_male"];
@@ -755,21 +752,23 @@ Rules:
         const charToAlias = {};
         speakerVoiceConfigs.forEach((svc) => { charToAlias[svc.charId] = svc.speakerAlias; });
 
-        const dialogueLines = turns.map((t) => {
+        // Build structured parts with speechMetadata.speaker on every turn (1 API call total)
+        const contentParts = turns.map((t) => {
           const alias = charToAlias[t.character_id] || "SpeakerA";
-          return `${alias}: ${t.hinglish_text.trim()}`;
-        }).join("\n");
-
-        const multiPrompt = `Perform this dialogue in natural, expressive Indian Hinglish (authentic Indian accent, emotional anime/drama delivery).
-${speakerVoiceConfigs.map((s) => `${s.speakerAlias} voice style: ${s.style}.`).join("\n")}
-
-Dialogue:
-${dialogueLines}`;
+          if (speakerVoiceConfigs.length > 1) {
+            return {
+              text: t.hinglish_text.trim(),
+              speechMetadata: { speaker: alias }
+            };
+          }
+          return {
+            text: `Speak in natural Indian Hinglish (${speakerVoiceConfigs[0].style}): ${t.hinglish_text.trim()}`
+          };
+        });
 
         const tempCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
-        const fullVoiceBuffer = await generateSingleGeminiAudio(apiKey, tempCtx, multiPrompt, speakerVoiceConfigs);
+        const fullVoiceBuffer = await generateSingleGeminiAudio(apiKey, tempCtx, contentParts, speakerVoiceConfigs);
 
-        // Fit generated audio duration cleanly to the video's duration
         const offlineCtx = new OfflineAudioContext(1, Math.ceil(scannedState.durationSec * 24000), 24000);
         const src = offlineCtx.createBufferSource();
         src.buffer = fullVoiceBuffer;

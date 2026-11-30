@@ -169,7 +169,7 @@
 </head>
 <body>
   <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
-  <div class="sub">100% Pure GitHub Pages — Multi-Key Slots + Chunked Long-Video Scanner + Full Timeline Sync</div>
+  <div class="sub">100% Pure GitHub Pages — Free-Tier Models Only + Multi-Key Slots + Chunked Scanner</div>
 
   <!-- Step 1: Dynamic Multi-API Key Slots & Video Upload -->
   <div class="card">
@@ -263,7 +263,6 @@
           const arr = JSON.parse(raw);
           if (Array.isArray(arr)) return arr;
         }
-        // Migrate legacy single/comma-separated key if present
         const legacy = localStorage.getItem("gemini_api_key") || "";
         if (legacy.trim()) {
           return legacy.split(",").map((k) => k.trim()).filter(Boolean);
@@ -295,12 +294,10 @@
       }
     }
 
-    // Dynamically builds N masked password boxes matching the number entered
     function renderKeySlots(count) {
       const safeCount = Math.max(1, Math.min(15, parseInt(count, 10) || 1));
       keyCountInput.value = safeCount;
 
-      // Preserve currently typed values + stored values
       const existingStored = loadStoredKeysArray();
       const currentInputs = [...keySlotsContainer.querySelectorAll(".api-slot-input")].map((i) => i.value);
       const mergedValues = [];
@@ -338,7 +335,6 @@
       saveKeysToStorage(mergedValues);
     }
 
-    // Initialize key slots on page load
     const initialStoredKeys = loadStoredKeysArray();
     const initialCount = Math.max(
       1,
@@ -555,13 +551,13 @@
       return new Uint8Array(out);
     }
 
-    // --- Active Gemini TTS with Multi-Key Auto-Rotation + 503 Backoff ---
+    // --- Free-Tier Gemini TTS with Multi-Key Rotation + Lite TTS Fallback ---
     async function synthesizeSingleClip(audioCtx, promptText, voiceName) {
       const keys = getApiKeys();
       if (!keys.length) throw new Error("Please fill at least one API key slot first.");
 
-      const ttsModels = ["gemini-3.8-flash-tts"];
-      let lastErr = "";
+      const ttsModels = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
+      const errors = [];
 
       for (let kAttempt = 0; kAttempt < keys.length; kAttempt++) {
         const slotIndex = (keyRotationIdx + kAttempt) % keys.length;
@@ -594,8 +590,8 @@
               const parts = data.candidates?.[0]?.content?.parts || [];
               const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
               if (!audioPart) {
-                const reason = data.candidates?.[0]?.finishReason || JSON.stringify(data);
-                lastErr = `${model} returned no audio (${reason})`;
+                const reason = data.candidates?.[0]?.finishReason || "NO_AUDIO";
+                errors.push(`API #${slotIndex + 1} (${model}): empty audio (${reason})`);
                 continue;
               }
               keyRotationIdx = (slotIndex + 1) % keys.length;
@@ -607,7 +603,7 @@
               return await audioCtx.decodeAudioData(wavBytes.buffer);
             } else {
               const errBody = await res.text();
-              lastErr = `API #${slotIndex + 1} HTTP ${res.status} (${model}): ${errBody}`;
+              errors.push(`API #${slotIndex + 1} HTTP ${res.status} (${model}): ${errBody.slice(0, 140)}`);
               if (res.status === 503 && retry === 0) {
                 await sleep(2000);
                 continue;
@@ -617,7 +613,7 @@
           }
         }
       }
-      throw new Error(lastErr);
+      throw new Error(errors.join("\n"));
     }
 
     // --- Voice Audition Preview ---
@@ -652,7 +648,7 @@
       }
     }
 
-    // --- STEP 1: Chunked Full-Video Scanner with Multi-Key Rotation & 503 Retry ---
+    // --- STEP 1: Chunked Full-Video Scanner (Free-Tier Models Only + Multi-Key Rotation) ---
     document.getElementById("scanBtn").addEventListener("click", async () => {
       const keys = getApiKeys();
       const file = document.getElementById("videoFile").files[0];
@@ -670,12 +666,13 @@
         setLog("1/2 Extracting lightweight 8kHz audio chunks...");
         const { chunks, durationSec } = await extractAudioChunks(file, 45);
 
-        const models = [
+        // Strictly active Free-Tier multimodal models (zero paid-only limit:0 models)
+        const freeModels = [
           "gemini-3.8-flash",
           "gemini-3.5-flash-lite",
           "gemini-3.6-flash",
           "gemini-4-hydrogen",
-          "gemini-4-argon"
+          "gemini-3.1-flash-lite"
         ];
         const allCharactersMap = new Map();
         const allTurns = [];
@@ -721,14 +718,16 @@ Strict Rules:
 3. Translate ALL spoken dialogue into natural, conversational Indian HINGLISH written in Devanagari script (including English loanwords written phonetically in Devanagari, e.g. 'सीरियस', 'सिस्टम', 'प्लान', 'ब्रो') so Indian voices speak with a natural Indian accent.`;
 
           let chunkParsed = null;
-          let lastErr = "";
+          const attemptErrors = [];
 
-          for (const model of models) {
-            for (let attempt = 0; attempt < 2; attempt++) {
-              const keyIdx = (cIdx + attempt) % keys.length;
-              setLog(`2/2 Part ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB) → API #${keyIdx + 1} (${model}${attempt > 0 ? ", retry" : ""})...`);
+          // Rotate across API keys and Free-Tier models
+          for (let kOffset = 0; kOffset < keys.length; kOffset++) {
+            const keyIdx = (cIdx + kOffset) % keys.length;
+            const activeKey = keys[keyIdx];
+
+            for (const model of freeModels) {
+              setLog(`2/2 Part ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB) → API #${keyIdx + 1} (${model})...`);
               try {
-                const activeKey = keys[keyIdx];
                 const res = await fetchWithTimeout(
                   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(activeKey)}`,
                   {
@@ -743,8 +742,7 @@ Strict Rules:
                       }],
                       generationConfig: {
                         responseMimeType: "application/json",
-                        temperature: 0.2,
-                        thinkingConfig: { thinkingBudget: 0 }
+                        temperature: 0.2
                       }
                     })
                   },
@@ -753,21 +751,21 @@ Strict Rules:
 
                 if (res.ok) {
                   const data = await res.json();
-                  chunkParsed = JSON.parse(data.candidates[0].content.parts[0].text);
+                  const rawJson = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+                  chunkParsed = JSON.parse(rawJson);
                   usedModel = model;
                   break;
                 } else {
-                  lastErr = `API #${keyIdx + 1} HTTP ${res.status} (${model}): ${await res.text()}`;
+                  const errTxt = await res.text();
+                  attemptErrors.push(`API #${keyIdx + 1} (${model}): HTTP ${res.status} - ${errTxt.slice(0, 120)}`);
                   if (res.status === 503 || res.status === 429) {
-                    setLog(`⚠️ ${model} busy (HTTP ${res.status}) — switching/retrying in 2s...`);
-                    await sleep(2000);
-                    continue;
+                    setLog(`⚠️ ${model} busy (HTTP ${res.status}) — switching to next free model...`);
+                    await sleep(1500);
                   }
-                  break;
                 }
               } catch (reqErr) {
-                lastErr = `${model}: ${reqErr.message}`;
-                await sleep(1500);
+                attemptErrors.push(`API #${keyIdx + 1} (${model}): ${reqErr.message}`);
+                await sleep(1000);
               }
             }
             if (chunkParsed) break;
@@ -779,7 +777,7 @@ Strict Rules:
               setLog(`⚠️ Segment ${cIdx + 1} skipped due to server spike. Keeping earlier segments!`);
               continue;
             }
-            throw new Error(`Segment ${cIdx + 1} failed:\n${lastErr}`);
+            throw new Error(`Segment ${cIdx + 1} failed across all free models:\n${attemptErrors.join("\n")}`);
           }
 
           for (const ch of (chunkParsed.characters || [])) {
@@ -827,7 +825,7 @@ Strict Rules:
         renderCastingUI(scannedState.characters);
         document.getElementById("castingCard").style.display = "block";
         setProgress(100, "Scan complete!");
-        const note = failedChunks > 0 ? ` (${failedChunks} tail segment skipped due to 503 spike)` : "";
+        const note = failedChunks > 0 ? ` (${failedChunks} tail segment skipped due to server spike)` : "";
         setLog(`✅ Detected ${scannedState.characters.length} speaker(s) & ${scannedState.turns.length} dialogue blocks across ${durationSec.toFixed(1)}s using ${usedModel}${note}!`);
       } catch (err) {
         setProgress(0, "Scan failed");

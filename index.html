@@ -136,7 +136,7 @@
 </head>
 <body>
   <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
-  <div class="sub">100% Pure GitHub Pages — Multi-Key Auto-Rotation + Up to 6 Speakers + Full Timeline Sync</div>
+  <div class="sub">100% Pure GitHub Pages — Chunked Long-Video Scanner + Multi-Key Rotation + Full Timeline Sync</div>
 
   <!-- Step 1: API Key & Video Upload -->
   <div class="card">
@@ -148,9 +148,9 @@
       <input type="password" id="apiKey" placeholder="Paste 1 or more AIzaSy... keys separated by commas" />
       <button type="button" class="btn-small" id="clearKeyBtn">Clear</button>
     </div>
-    <div class="hint">Tip: You can paste multiple free AI Studio keys separated by commas (key1, key2) to multiply your daily TTS quota automatically.</div>
+    <div class="hint">Tip: You can paste multiple free AI Studio keys separated by commas (key1, key2) to multiply your daily TTS quota.</div>
 
-    <label>2. Upload Video Clip (.mp4, recommended under 60s)</label>
+    <label>2. Upload Video Clip (.mp4 — Now supports 2–3 min videos via smart chunking)</label>
     <input type="file" id="videoFile" accept="video/mp4,video/*" />
 
     <div id="sourcePreviewWrap" style="display:none;">
@@ -232,6 +232,22 @@
 
     function setLog(msg) {
       logEl.textContent = msg;
+    }
+
+    // Fetch helper with explicit timeout so slow mobile connections never hang silently
+    async function fetchWithTimeout(url, options, timeoutMs = 60000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } catch (err) {
+        if (err.name === "AbortError") {
+          throw new Error(`Network timeout after ${timeoutMs / 1000}s (check internet speed or try a shorter clip).`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     const VOICE_PRESETS = {
@@ -340,28 +356,44 @@
       return btoa(binary);
     }
 
-    async function extractCompactWavBase64(videoFile) {
+    // Extract lightweight 8kHz mono audio chunks (45s each = ~700KB per upload, fast on mobile!)
+    async function extractAudioChunks(videoFile, chunkSec = 45) {
       const arrayBuf = await videoFile.arrayBuffer();
       const decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
       const decoded = await decodeCtx.decodeAudioData(arrayBuf);
       const durationSec = decoded.duration;
       await decodeCtx.close();
 
-      const targetRate = 16000;
-      const frameCount = Math.max(1, Math.ceil(durationSec * targetRate));
-      const offline = new OfflineAudioContext(1, frameCount, targetRate);
+      const targetRate = 8000;
+      const totalFrames = Math.max(1, Math.ceil(durationSec * targetRate));
+      const offline = new OfflineAudioContext(1, totalFrames, targetRate);
       const src = offline.createBufferSource();
       src.buffer = decoded;
       src.connect(offline.destination);
       src.start(0);
 
       const rendered = await offline.startRendering();
-      const wavBytes = audioBufferToWav(rendered);
-      return { wavBase64: arrayBufferToBase64(wavBytes.buffer), durationSec };
+      const fullSamples = rendered.getChannelData(0);
+
+      const chunks = [];
+      const framesPerChunk = chunkSec * targetRate;
+      for (let startFrame = 0; startFrame < fullSamples.length; startFrame += framesPerChunk) {
+        const endFrame = Math.min(fullSamples.length, startFrame + framesPerChunk);
+        const slice = fullSamples.subarray(startFrame, endFrame);
+        const wavBytes = float32ToWav(slice, targetRate);
+        chunks.push({
+          offsetMs: Math.round((startFrame / targetRate) * 1000),
+          durationSec: slice.length / targetRate,
+          wavBase64: arrayBufferToBase64(wavBytes.buffer),
+          sizeKb: Math.round(wavBytes.byteLength / 1024)
+        });
+      }
+
+      return { chunks, durationSec };
     }
 
-    function audioBufferToWav(buffer) {
-      const length = buffer.length * 2 + 44;
+    function float32ToWav(samples, sampleRate) {
+      const length = samples.length * 2 + 44;
       const out = new ArrayBuffer(length);
       const view = new DataView(out);
       const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
@@ -372,16 +404,15 @@
       view.setUint32(16, 16, true);
       view.setUint16(20, 1, true);
       view.setUint16(22, 1, true);
-      view.setUint32(24, buffer.sampleRate, true);
-      view.setUint32(28, buffer.sampleRate * 2, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
       view.setUint16(32, 2, true);
       view.setUint16(34, 16, true);
       writeStr(36, "data");
-      view.setUint32(40, buffer.length * 2, true);
-      const ch = buffer.getChannelData(0);
+      view.setUint32(40, samples.length * 2, true);
       let offset = 44;
-      for (let i = 0; i < ch.length; i++, offset += 2) {
-        const s = Math.max(-1, Math.min(1, ch[i]));
+      for (let i = 0; i < samples.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
         view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
       }
       return new Uint8Array(out);
@@ -408,7 +439,7 @@
       return new Uint8Array(out);
     }
 
-    // --- Active Gemini TTS with Multi-Key Auto-Rotation & Accurate Error Reporting ---
+    // --- Active Gemini TTS with Multi-Key Auto-Rotation ---
     async function synthesizeSingleClip(audioCtx, promptText, voiceName) {
       const keys = getApiKeys();
       if (!keys.length) throw new Error("No valid API key found.");
@@ -416,12 +447,11 @@
       const ttsModels = ["gemini-3.8-flash-tts"];
       let lastErr = "";
 
-      // Try across all provided API keys before giving up
       for (let kAttempt = 0; kAttempt < keys.length; kAttempt++) {
         const currentKey = keys[(keyRotationIdx + kAttempt) % keys.length];
 
         for (const model of ttsModels) {
-          const res = await fetch(
+          const res = await fetchWithTimeout(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`,
             {
               method: "POST",
@@ -437,7 +467,8 @@
                   }
                 }
               })
-            }
+            },
+            45000
           );
 
           if (res.ok) {
@@ -449,7 +480,6 @@
               lastErr = `${model} returned no audio (${reason})`;
               continue;
             }
-            // Advance key index so load spreads evenly across keys
             keyRotationIdx = (keyRotationIdx + kAttempt + 1) % keys.length;
 
             const binStr = atob(audioPart.inlineData.data);
@@ -460,7 +490,6 @@
           } else {
             const errBody = await res.text();
             lastErr = `HTTP ${res.status} (${model}): ${errBody}`;
-            // If 429 quota exceeded on this key, immediately rotate to the next key
             if (res.status === 429) break;
           }
         }
@@ -500,7 +529,7 @@
       }
     }
 
-    // --- STEP 1: Scan ENTIRE Video Timeline & Detect All Speakers (Up to 6) ---
+    // --- STEP 1: Chunked Full-Video Scanner (Works smoothly even on slow mobile uploads) ---
     document.getElementById("scanBtn").addEventListener("click", async () => {
       const keys = getApiKeys();
       const file = document.getElementById("videoFile").files[0];
@@ -514,17 +543,28 @@
       document.getElementById("resultCard").style.display = "none";
 
       try {
-        setProgress(20, "Extracting audio from video...");
-        setLog("1/2 Extracting full audio track in browser...");
-        const { wavBase64, durationSec } = await extractCompactWavBase64(file);
-        const totalMs = Math.round(durationSec * 1000);
+        setProgress(10, "Extracting & compressing audio...");
+        setLog("1/2 Extracting lightweight 8kHz audio chunks...");
+        const { chunks, durationSec } = await extractAudioChunks(file, 45);
 
-        setProgress(55, "Scanning all speakers across full timeline...");
-        setLog(`2/2 AI scanning full ${durationSec.toFixed(1)}s audio for all speakers & timestamps...`);
-        const models = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+        const models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"];
+        const allCharactersMap = new Map();
+        const allTurns = [];
+        let usedModel = "";
 
-        const prompt = `You are a precision Indian anime/drama dubbing director. Listen to this ENTIRE ${durationSec.toFixed(1)}-second (${totalMs} ms) audio track from 0 ms all the way to ${totalMs} ms.
-Do NOT stop early and do NOT merge different voices together—carefully distinguish every single speaker (male, female, young, deep, background/side characters) across the entire clip!
+        for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+          const chunk = chunks[cIdx];
+          const chunkMs = Math.round(chunk.durationSec * 1000);
+          const pct = 15 + ((cIdx / chunks.length) * 80);
+          setProgress(pct, `Scanning segment ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB)...`);
+          setLog(`2/2 Uploading & scanning part ${cIdx + 1}/${chunks.length} (${(chunk.offsetMs/1000).toFixed(0)}s - ${((chunk.offsetMs+chunkMs)/1000).toFixed(0)}s, ${chunk.sizeKb} KB)...`);
+
+          const existingRoster = allCharactersMap.size > 0
+            ? `Already identified characters so far (reuse their exact character_id if the same voice speaks again!):\n${JSON.stringify([...allCharactersMap.values()])}`
+            : "No characters identified yet.";
+
+          const prompt = `You are a precision Indian anime/drama dubbing director. Listen to this ${chunk.durationSec.toFixed(1)}-second (${chunkMs} ms) audio segment.
+${existingRoster}
 
 Return ONLY a valid JSON object with this exact structure:
 {
@@ -547,55 +587,85 @@ Return ONLY a valid JSON object with this exact structure:
   ]
 }
 Strict Rules:
-1. Identify EVERY distinct speaker (up to 6 speakers: "CHAR_1", "CHAR_2", "CHAR_3", "CHAR_4", "CHAR_5", "CHAR_6"). Pay close attention to gender (Male vs Female) and vocal pitch so no female or secondary speaker is merged into a male speaker.
-2. Cover the FULL video timeline from 0 ms to ${totalMs} ms—capture dialogue in the middle and second half of the video too!
-3. Give exact 'start_ms' and 'end_ms' timestamps in milliseconds for every spoken line.
-4. Translate ALL dialogue into natural, conversational Indian HINGLISH written in Devanagari script (including English words written phonetically in Devanagari, e.g. 'सीरियस', 'सिस्टम', 'प्लान', 'ब्रो') so Indian voices speak with a natural Indian accent.`;
+1. Identify EVERY distinct speaker (up to 6 total across the video: "CHAR_1" through "CHAR_6"). Distinguish Male vs Female and different pitches carefully.
+2. 'start_ms' and 'end_ms' must be relative to THIS segment (0 to ${chunkMs} ms).
+3. Translate ALL spoken dialogue into natural, conversational Indian HINGLISH written in Devanagari script (including English loanwords written phonetically in Devanagari, e.g. 'सीरियस', 'सिस्टम', 'प्लान', 'ब्रो') so Indian voices speak with a natural Indian accent.`;
 
-        let parsed = null;
-        let usedModel = "";
-        let lastErr = "";
+          let chunkParsed = null;
+          let lastErr = "";
 
-        for (const model of models) {
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(keys[0])}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{
-                  parts: [
-                    { inline_data: { mime_type: "audio/wav", data: wavBase64 } },
-                    { text: prompt }
-                  ]
-                }],
-                generationConfig: { responseMimeType: "application/json", temperature: 0.2 }
-              })
+          for (const model of models) {
+            setLog(`2/2 Part ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB) → Querying ${model}...`);
+            try {
+              const res = await fetchWithTimeout(
+                `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(keys[0])}`,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    contents: [{
+                      parts: [
+                        { inline_data: { mime_type: "audio/wav", data: chunk.wavBase64 } },
+                        { text: prompt }
+                      ]
+                    }],
+                    generationConfig: {
+                      responseMimeType: "application/json",
+                      temperature: 0.2,
+                      thinkingConfig: { thinkingBudget: 0 }
+                    }
+                  })
+                },
+                65000
+              );
+
+              if (res.ok) {
+                const data = await res.json();
+                chunkParsed = JSON.parse(data.candidates[0].content.parts[0].text);
+                usedModel = model;
+                break;
+              } else {
+                lastErr = `HTTP ${res.status} (${model}): ${await res.text()}`;
+              }
+            } catch (reqErr) {
+              lastErr = `${model}: ${reqErr.message}`;
             }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            parsed = JSON.parse(data.candidates[0].content.parts[0].text);
-            usedModel = model;
-            break;
-          } else {
-            lastErr = await res.text();
+          }
+
+          if (!chunkParsed) {
+            throw new Error(`Segment ${cIdx + 1} failed:\n${lastErr}`);
+          }
+
+          for (const ch of (chunkParsed.characters || [])) {
+            if (!allCharactersMap.has(ch.character_id) && allCharactersMap.size < 6) {
+              allCharactersMap.set(ch.character_id, ch);
+            }
+          }
+
+          for (const t of (chunkParsed.turns || [])) {
+            if (!t.hinglish_text?.trim()) continue;
+            allTurns.push({
+              character_id: t.character_id,
+              start_ms: chunk.offsetMs + Math.max(0, t.start_ms),
+              end_ms: chunk.offsetMs + Math.max(t.start_ms + 300, t.end_ms),
+              hinglish_text: t.hinglish_text.trim()
+            });
           }
         }
 
-        if (!parsed || !parsed.characters?.length) {
-          throw new Error(lastErr || "No speakers detected in this video.");
+        const charactersList = [...allCharactersMap.values()];
+        if (!charactersList.length) {
+          throw new Error("No speakers detected in this video.");
         }
 
-        // Merge back-to-back turns from the exact same character within 600ms to save TTS quota
-        const rawTurns = (parsed.turns || []).sort((a, b) => a.start_ms - b.start_ms);
+        // Sort & merge back-to-back turns from the same character within 650ms
+        allTurns.sort((a, b) => a.start_ms - b.start_ms);
         const mergedTurns = [];
-        for (const t of rawTurns) {
-          if (!t.hinglish_text?.trim()) continue;
+        for (const t of allTurns) {
           const prev = mergedTurns[mergedTurns.length - 1];
-          if (prev && prev.character_id === t.character_id && (t.start_ms - prev.end_ms) <= 600) {
+          if (prev && prev.character_id === t.character_id && (t.start_ms - prev.end_ms) <= 650) {
             prev.end_ms = Math.max(prev.end_ms, t.end_ms);
-            prev.hinglish_text = `${prev.hinglish_text.trim()} ${t.hinglish_text.trim()}`;
+            prev.hinglish_text = `${prev.hinglish_text} ${t.hinglish_text}`;
           } else {
             mergedTurns.push({ ...t });
           }
@@ -604,7 +674,7 @@ Strict Rules:
         scannedState = {
           videoFile: file,
           durationSec,
-          characters: parsed.characters.slice(0, 6),
+          characters: charactersList,
           turns: mergedTurns,
           usedModel
         };

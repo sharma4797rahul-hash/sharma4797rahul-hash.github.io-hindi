@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Hinglish Video Dubber & Character Caster</title>
+  <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+  <script src="https://unpkg.com/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0b1120;
+      color: #f1f5f9;
+      max-width: 820px;
+      margin: 1.5rem auto;
+      padding: 0 1rem;
+    }
+    h2 { margin-bottom: 0.2rem; }
+    .sub { color: #94a3b8; font-size: 0.9rem; margin-bottom: 1.25rem; }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      padding: 1.25rem;
+      border-radius: 12px;
+      margin-bottom: 1rem;
+    }
+    label { display: block; font-weight: 600; font-size: 0.9rem; margin: 0.85rem 0 0.35rem; }
+    input, select, button, textarea {
+      width: 100%;
+      padding: 0.7rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.95rem;
+    }
+    .key-row { display: flex; gap: 0.5rem; align-items: center; }
+    .key-row input { flex: 1; }
+    .btn-small {
+      width: auto;
+      margin-top: 0;
+      padding: 0.7rem 1rem;
+      background: #334155;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #2563eb;
+      border: none;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 1rem;
+    }
+    button.primary:hover { background: #1d4ed8; }
+    button.success {
+      background: #059669;
+      border: none;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 1rem;
+    }
+    button.success:hover { background: #047857; }
+    button:disabled { background: #475569; cursor: not-allowed; opacity: 0.7; }
+    .badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      background: #065f46;
+      color: #6ee7b7;
+      margin-left: 0.4rem;
+    }
+    /* Left-Right Character Casting Grid */
+    .cast-row {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 0.85rem;
+      align-items: center;
+      background: #0f172a;
+      border: 1px solid #334155;
+      padding: 0.85rem;
+      border-radius: 10px;
+      margin-bottom: 0.75rem;
+    }
+    @media (max-width: 640px) {
+      .cast-row { grid-template-columns: 1fr; }
+    }
+    .char-title { font-weight: 700; color: #38bdf8; font-size: 0.95rem; }
+    .char-vibe { font-size: 0.8rem; color: #94a3b8; margin: 0.2rem 0; }
+    .char-sample { font-size: 0.85rem; color: #e2e8f0; font-style: italic; }
+    video { width: 100%; border-radius: 8px; margin-top: 0.75rem; background: #000; }
+    #log {
+      font-family: ui-monospace, monospace;
+      font-size: 0.82rem;
+      white-space: pre-wrap;
+      color: #38bdf8;
+      background: #0f172a;
+      padding: 0.75rem;
+      border-radius: 8px;
+      margin-top: 1rem;
+      border: 1px solid #334155;
+    }
+  </style>
+</head>
+<body>
+  <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
+  <div class="sub">100% Pure GitHub Pages (Frontend Only) — Natural Indian Hinglish Dubbing</div>
+
+  <!-- Step 1: API Key & Video Upload -->
+  <div class="card">
+    <label>
+      1. Google AI Studio API Key
+      <span id="keyStatus" class="badge" style="display:none;">Saved in Browser</span>
+    </label>
+    <div class="key-row">
+      <input type="password" id="apiKey" placeholder="Paste AIzaSy... once (saved in browser localStorage)" />
+      <button type="button" class="btn-small" id="clearKeyBtn">Clear</button>
+    </div>
+
+    <label>2. Upload Video Clip (.mp4, recommended under 45s)</label>
+    <input type="file" id="videoFile" accept="video/mp4,video/*" />
+
+    <button class="primary" id="scanBtn">🔍 Step 1: Scan Video & Detect Characters</button>
+    <div id="log">Ready. Paste your API key once, pick a video, and click Scan.</div>
+  </div>
+
+  <!-- Step 2: Character Casting (Left: AI Detected Info | Right: Voice Selector) -->
+  <div class="card" id="castingCard" style="display:none;">
+    <h3 style="margin-top:0;">🎭 Step 2: Cast Indian Voices for Detected Speakers</h3>
+    <div id="castingList"></div>
+    <button class="success" id="dubBtn">🎬 Step 3: Generate Hinglish Dubbed Video</button>
+  </div>
+
+  <!-- Step 3: Output Video & Script -->
+  <div class="card" id="resultCard" style="display:none;">
+    <label>Final Hinglish Dubbed Video</label>
+    <video id="outVideo" controls></video>
+    <a id="downloadLink" download="hinglish_dubbed.mp4">
+      <button class="primary" type="button">⬇️ Download Dubbed MP4</button>
+    </a>
+    <label>Final Hinglish Script</label>
+    <textarea id="scriptBox" rows="8" readonly></textarea>
+  </div>
+
+  <script>
+    const { FFmpeg } = FFmpegWASM;
+    const { fetchFile, toBlobURL } = FFmpegUtil;
+    const ffmpeg = new FFmpeg();
+
+    const apiKeyInput = document.getElementById("apiKey");
+    const keyStatus = document.getElementById("keyStatus");
+    const logEl = document.getElementById("log");
+    const setLog = (msg) => { logEl.textContent = msg; };
+
+    let scannedState = null;
+
+    // Curated Indian Hinglish Voice Presets (uses Gemini prebuilt voices + Indian acting direction + pitch tuning)
+    const VOICE_PRESETS = {
+      "hero_male": {
+        label: "🇮🇳 Young Hero / Main Male (Energetic)",
+        voiceName: "Puck",
+        style: "Speak in natural, energetic young Indian Hinglish (Delhi/Mumbai urban accent), expressive and confident",
+        detune: 50
+      },
+      "casual_male": {
+        label: "🇮🇳 Casual Natural Male (Friend / Everyday)",
+        voiceName: "Charon",
+        style: "Speak in relaxed, natural everyday Indian Hinglish with an authentic Indian accent",
+        detune: 0
+      },
+      "deep_male": {
+        label: "🇮🇳 Deep Serious / Villain / Boss Male",
+        voiceName: "Fenrir",
+        style: "Speak in a deep, serious, authoritative Indian Hinglish voice with dramatic weight",
+        detune: -180
+      },
+      "calm_male": {
+        label: "🇮🇳 Calm / Elder / Narrator Male",
+        voiceName: "Orus",
+        style: "Speak in a calm, composed, mature Indian Hinglish voice",
+        detune: -80
+      },
+      "energetic_female": {
+        label: "🇮🇳 Young Energetic Female (Main Lead)",
+        voiceName: "Aoede",
+        style: "Speak in natural, expressive young Indian Hinglish with a lively urban Indian female accent",
+        detune: 60
+      },
+      "soft_female": {
+        label: "🇮🇳 Warm / Soft / Caring Female",
+        voiceName: "Kore",
+        style: "Speak in a warm, gentle, natural Indian Hinglish female voice",
+        detune: 0
+      },
+      "bold_female": {
+        label: "🇮🇳 Bold / Mature / Serious Female",
+        voiceName: "Leda",
+        style: "Speak in a confident, sharp, mature Indian Hinglish female voice",
+        detune: -120
+      }
+    };
+
+    // --- API Key LocalStorage Sync ---
+    function syncKeyUI() {
+      const saved = localStorage.getItem("gemini_api_key") || "";
+      apiKeyInput.value = saved;
+      keyStatus.style.display = saved ? "inline-block" : "none";
+    }
+    syncKeyUI();
+
+    apiKeyInput.addEventListener("input", () => {
+      const val = apiKeyInput.value.trim();
+      if (val) localStorage.setItem("gemini_api_key", val);
+      else localStorage.removeItem("gemini_api_key");
+      keyStatus.style.display = val ? "inline-block" : "none";
+    });
+
+    document.getElementById("clearKeyBtn").addEventListener("click", () => {
+      localStorage.removeItem("gemini_api_key");
+      syncKeyUI();
+      setLog("API key cleared from browser storage.");
+    });
+
+    async function ensureFFmpegLoaded() {
+      if (ffmpeg.loaded) return;
+      setLog("Loading FFmpeg WebAssembly engine (first time takes ~10s)...");
+      const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
+      await ffmpeg.load({
+        coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
+        wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
+      });
+    }
+
+    function arrayBufferToBase64(buffer) {
+      let binary = "";
+      const bytes = new Uint8Array(buffer);
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    }
+
+    // --- STEP 1: Scan Video & Detect Characters + Natural Hinglish Script ---
+    document.getElementById("scanBtn").addEventListener("click", async () => {
+      const apiKey = apiKeyInput.value.trim();
+      const file = document.getElementById("videoFile").files[0];
+
+      if (!apiKey) return alert("Please paste your Google AI Studio API key first.");
+      if (!file) return alert("Please select a video file first.");
+
+      const scanBtn = document.getElementById("scanBtn");
+      scanBtn.disabled = true;
+      document.getElementById("castingCard").style.display = "none";
+      document.getElementById("resultCard").style.display = "none";
+
+      try {
+        await ensureFFmpegLoaded();
+
+        setLog("1/2 Extracting audio track in browser...");
+        await ffmpeg.writeFile("input.mp4", await fetchFile(file));
+        await ffmpeg.exec(["-y", "-i", "input.mp4", "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", "audio.mp3"]);
+        const mp3Data = await ffmpeg.readFile("audio.mp3");
+        const mp3Base64 = arrayBufferToBase64(mp3Data.buffer);
+
+        setLog("2/2 Scanning speakers & generating natural Hinglish script...");
+        const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"];
+        const prompt = `You are an Indian anime/webtoon dubbing director. Listen to this audio carefully and return ONLY a valid JSON object with this exact structure:
+{
+  "characters": [
+    {
+      "character_id": "CHAR_1",
+      "role_name": "Main Character (Young Male)",
+      "gender": "Male",
+      "vibe": "Confident, energetic",
+      "sample_hinglish_line": "अरे यार, ये लेवल तो बिल्कुल क्रेज़ी है!"
+    }
+  ],
+  "turns": [
+    {
+      "character_id": "CHAR_1",
+      "start_ms": 0,
+      "end_ms": 2400,
+      "hinglish_text": "अरे यार, ये लेवल तो बिल्कुल क्रेज़ी है!"
+    }
+  ]
+}
+Rules:
+1. Identify up to 6 distinct speakers ("CHAR_1", "CHAR_2", etc.) with clear role names (e.g., Main Character, Female Lead, Villain/Boss, Friend).
+2. Translate ALL dialogue into natural, colloquial Indian HINGLISH (mixing everyday Hindi with natural English words like bro, system, level, serious, plan, power, sorry).
+3. CRITICAL: Write 'hinglish_text' and 'sample_hinglish_line' in Devanagari script (including English loanwords written phonetically in Devanagari, e.g. 'सीरियस', 'सिस्टम', 'प्लान') so the voice engine pronounces everything with an authentic Indian accent instead of sounding like a foreigner.
+4. Provide accurate 'start_ms' and 'end_ms' timestamps in milliseconds.`;
+
+        let parsed = null;
+        let usedModel = "";
+        let lastErr = "";
+
+        for (const model of models) {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{
+                  parts: [
+                    { inline_data: { mime_type: "audio/mp3", data: mp3Base64 } },
+                    { text: prompt }
+                  ]
+                }],
+                generationConfig: { responseMimeType: "application/json", temperature: 0.3 }
+              })
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            parsed = JSON.parse(data.candidates[0].content.parts[0].text);
+            usedModel = model;
+            break;
+          } else {
+            lastErr = await res.text();
+          }
+        }
+
+        if (!parsed || !parsed.characters?.length) {
+          throw new Error(lastErr || "No speakers detected in this video.");
+        }
+
+        scannedState = {
+          mp3Buffer: mp3Data.buffer,
+          characters: parsed.characters.slice(0, 6),
+          turns: parsed.turns || [],
+          usedModel
+        };
+
+        renderCastingUI(scannedState.characters);
+        document.getElementById("castingCard").style.display = "block";
+        setLog(`✅ Found ${scannedState.characters.length} speaker(s) using ${usedModel}. Select voices below!`);
+      } catch (err) {
+        setLog("❌ Scan Error:\n" + err.message);
+      } finally {
+        scanBtn.disabled = false;
+      }
+    });
+
+    // --- Render Left (Detected Character) & Right (Voice Dropdown) ---
+    function renderCastingUI(characters) {
+      const container = document.getElementById("castingList");
+      container.innerHTML = "";
+
+      const maleDefaults = ["hero_male", "casual_male", "deep_male", "calm_male"];
+      const femaleDefaults = ["energetic_female", "soft_female", "bold_female"];
+      let mIdx = 0, fIdx = 0;
+
+      characters.forEach((char) => {
+        const isFemale = (char.gender || "").toLowerCase().includes("female");
+        const defaultPreset = isFemale
+          ? femaleDefaults[fIdx++ % femaleDefaults.length]
+          : maleDefaults[mIdx++ % maleDefaults.length];
+
+        const row = document.createElement("div");
+        row.className = "cast-row";
+
+        const optionsHtml = Object.entries(VOICE_PRESETS)
+          .map(([key, cfg]) => `<option value="${key}" ${key === defaultPreset ? "selected" : ""}>${cfg.label}</option>`)
+          .join("");
+
+        row.innerHTML = `
+          <div>
+            <div class="char-title">🎭 ${char.role_name}</div>
+            <div class="char-vibe">Vibe: ${char.vibe}</div>
+            <div class="char-sample">"${char.sample_hinglish_line}"</div>
+          </div>
+          <div>
+            <label style="margin-top:0;">Select Hinglish Voice:</label>
+            <select data-char-id="${char.character_id}" class="voice-select">
+              ${optionsHtml}
+            </select>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    // --- Synthesize Expressive Indian Hinglish Audio via Gemini TTS ---
+    async function synthesizeHinglishLine(apiKey, audioCtx, text, presetKey) {
+      const preset = VOICE_PRESETS[presetKey] || VOICE_PRESETS.casual_male;
+      const ttsModels = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
+      let lastErr = "";
+
+      for (const ttsModel of ttsModels) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{
+                parts: [{
+                  text: `Director note: ${preset.style}. Read the following Hinglish dialogue naturally like a native Indian voice actor:\n"${text}"`
+                }]
+              }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: preset.voiceName }
+                  }
+                }
+              }
+            })
+          }
+        );
+
+        if (res.ok) {
+          const data = await res.json();
+          const inlineAudio = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          if (!inlineAudio?.data) throw new Error("Empty audio returned.");
+
+          const binStr = atob(inlineAudio.data);
+          const bytes = new Uint8Array(binStr.length);
+          for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+          const wavBytes = pcm16ToWav(bytes, 24000);
+          const buffer = await audioCtx.decodeAudioData(wavBytes.buffer);
+          return { buffer, detune: preset.detune, label: preset.label };
+        } else {
+          lastErr = await res.text();
+        }
+      }
+      throw new Error(`TTS failed: ${lastErr}`);
+    }
+
+    function pcm16ToWav(pcmBytes, sampleRate) {
+      const out = new ArrayBuffer(44 + pcmBytes.length);
+      const view = new DataView(out);
+      const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + pcmBytes.length, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, pcmBytes.length, true);
+      new Uint8Array(out, 44).set(pcmBytes);
+      return new Uint8Array(out);
+    }
+
+    function audioBufferToWav(buffer) {
+      const length = buffer.length * 2 + 44;
+      const out = new ArrayBuffer(length);
+      const view = new DataView(out);
+      const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      writeStr(0, "RIFF");
+      view.setUint32(4, length - 8, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, buffer.sampleRate, true);
+      view.setUint32(28, buffer.sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, buffer.length * 2, true);
+      const ch = buffer.getChannelData(0);
+      let offset = 44;
+      for (let i = 0; i < ch.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, ch[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      return new Uint8Array(out);
+    }
+
+    // --- STEP 3: Render Final Hinglish Dubbed Video ---
+    document.getElementById("dubBtn").addEventListener("click", async () => {
+      const apiKey = apiKeyInput.value.trim();
+      if (!apiKey || !scannedState) return;
+
+      const dubBtn = document.getElementById("dubBtn");
+      dubBtn.disabled = true;
+
+      try {
+        // Read user's chosen voice for each character from the right-hand dropdowns
+        const charVoiceMap = {};
+        document.querySelectorAll(".voice-select").forEach((sel) => {
+          charVoiceMap[sel.dataset.charId] = sel.value;
+        });
+
+        const tempCtx = new AudioContext({ sampleRate: 24000 });
+        const origDecoded = await tempCtx.decodeAudioData(scannedState.mp3Buffer.slice(0));
+        const offlineCtx = new OfflineAudioContext(1, Math.ceil(origDecoded.duration * 24000), 24000);
+
+        const turns = scannedState.turns;
+        const scriptLines = [`✅ Scanned with: ${scannedState.usedModel}\n`];
+
+        for (let i = 0; i < turns.length; i++) {
+          const t = turns[i];
+          if (!t.hinglish_text?.trim()) continue;
+
+          const chosenPreset = charVoiceMap[t.character_id] || "casual_male";
+          setLog(`Generating Hinglish voice ${i + 1}/${turns.length} (${t.character_id})...`);
+
+          const { buffer, detune, label } = await synthesizeHinglishLine(
+            apiKey,
+            tempCtx,
+            t.hinglish_text.trim(),
+            chosenPreset
+          );
+
+          const src = offlineCtx.createBufferSource();
+          src.buffer = buffer;
+          src.detune.value = detune;
+
+          const slotSec = Math.max(0.4, (t.end_ms - t.start_ms) / 1000);
+          if (buffer.duration > slotSec) {
+            src.playbackRate.value = Math.min(1.35, buffer.duration / slotSec);
+          }
+
+          src.connect(offlineCtx.destination);
+          src.start(Math.max(0, t.start_ms / 1000));
+          scriptLines.push(`[${(t.start_ms / 1000).toFixed(1)}s] ${t.character_id} (${label}): ${t.hinglish_text}`);
+        }
+
+        setLog("Mixing Hinglish audio & exporting final MP4...");
+        const mixedBuffer = await offlineCtx.startRendering();
+        await ffmpeg.writeFile("dubbed.wav", audioBufferToWav(mixedBuffer));
+
+        await ffmpeg.exec([
+          "-y", "-i", "input.mp4", "-i", "dubbed.wav",
+          "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+          "-map", "0:v:0", "-map", "1:a:0", "-shortest", "output.mp4"
+        ]);
+
+        const outData = await ffmpeg.readFile("output.mp4");
+        const videoUrl = URL.createObjectURL(new Blob([outData.buffer], { type: "video/mp4" }));
+
+        document.getElementById("outVideo").src = videoUrl;
+        document.getElementById("downloadLink").href = videoUrl;
+        document.getElementById("scriptBox").value = scriptLines.join("\n");
+        document.getElementById("resultCard").style.display = "block";
+        setLog("✅ Hinglish dub complete! Play or download your video below.");
+      } catch (err) {
+        setLog("❌ Dubbing Error:\n" + err.message);
+      } finally {
+        dubBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

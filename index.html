@@ -46,6 +46,39 @@
       white-space: nowrap;
     }
     .btn-small:hover { background: #475569; }
+    .key-count-bar {
+      display: flex;
+      gap: 0.6rem;
+      align-items: center;
+      margin-bottom: 0.75rem;
+    }
+    .key-count-bar input[type="number"] {
+      width: 90px;
+      text-align: center;
+      font-weight: 700;
+    }
+    .key-slot-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+    .key-slot-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+    .key-tag {
+      font-family: ui-monospace, monospace;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: #38bdf8;
+      background: #0f172a;
+      border: 1px solid #334155;
+      padding: 0.65rem 0.6rem;
+      border-radius: 8px;
+      min-width: 68px;
+      text-align: center;
+    }
     button.primary {
       background: #2563eb;
       border: none;
@@ -72,7 +105,7 @@
       color: #6ee7b7;
       margin-left: 0.4rem;
     }
-    .hint { font-size: 0.78rem; color: #94a3b8; margin-top: 0.3rem; }
+    .hint { font-size: 0.78rem; color: #94a3b8; margin-top: 0.35rem; }
     .cast-row {
       display: grid;
       grid-template-columns: 1.15fr 1fr;
@@ -136,21 +169,24 @@
 </head>
 <body>
   <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
-  <div class="sub">100% Pure GitHub Pages — Chunked Long-Video Scanner + Multi-Key Rotation + Full Timeline Sync</div>
+  <div class="sub">100% Pure GitHub Pages — Multi-Key Slots + Chunked Long-Video Scanner + Full Timeline Sync</div>
 
-  <!-- Step 1: API Key & Video Upload -->
+  <!-- Step 1: Dynamic Multi-API Key Slots & Video Upload -->
   <div class="card">
-    <label>
-      1. Google AI Studio API Key(s)
-      <span id="keyStatus" class="badge" style="display:none;">Saved in Browser</span>
+    <label style="margin-top:0;">
+      1. Number of Google AI Studio API Keys
+      <span id="keyStatus" class="badge" style="display:none;">0 Keys Saved</span>
     </label>
-    <div class="row-flex">
-      <input type="password" id="apiKey" placeholder="Paste 1 or more AIzaSy... keys separated by commas" />
-      <button type="button" class="btn-small" id="clearKeyBtn">Clear</button>
+    <div class="key-count-bar">
+      <input type="number" id="keyCountInput" min="1" max="15" value="1" inputmode="numeric" />
+      <span style="font-size:0.85rem; color:#cbd5e1;">Type a number (e.g. 3) to open that many hidden API boxes</span>
+      <button type="button" class="btn-small" id="clearAllKeysBtn" style="margin-left:auto;">Clear All</button>
     </div>
-    <div class="hint">Tip: You can paste multiple free AI Studio keys separated by commas (key1, key2) to multiply your daily TTS quota.</div>
 
-    <label>2. Upload Video Clip (.mp4 — Now supports 2–3 min videos via smart chunking)</label>
+    <div id="keySlotsContainer" class="key-slot-list"></div>
+    <div class="hint">All keys are masked (••••••••) and saved privately inside your own browser's local storage.</div>
+
+    <label>2. Upload Video Clip (.mp4 — Supports 2–3 min videos via smart chunking)</label>
     <input type="file" id="videoFile" accept="video/mp4,video/*" />
 
     <div id="sourcePreviewWrap" style="display:none;">
@@ -168,7 +204,7 @@
       <span id="progressPct">0%</span>
     </div>
 
-    <div id="log">Ready. Paste your API key(s) once, pick a video to preview it, and click Scan.</div>
+    <div id="log">Ready. Enter how many API keys you want to use, fill the masked boxes, pick a video, and click Scan.</div>
   </div>
 
   <!-- Step 2: Character Casting & Settings -->
@@ -203,7 +239,8 @@
   </div>
 
   <script>
-    const apiKeyInput = document.getElementById("apiKey");
+    const keyCountInput = document.getElementById("keyCountInput");
+    const keySlotsContainer = document.getElementById("keySlotsContainer");
     const keyStatus = document.getElementById("keyStatus");
     const logEl = document.getElementById("log");
     const progressFill = document.getElementById("progressFill");
@@ -216,12 +253,117 @@
     let outputExt = "mp4";
     let keyRotationIdx = 0;
 
+    const STORAGE_KEYS_LIST = "gemini_api_keys_array";
+    const STORAGE_KEY_COUNT = "gemini_api_key_count";
+
+    function loadStoredKeysArray() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS_LIST);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return arr;
+        }
+        // Migrate legacy single/comma-separated key if present
+        const legacy = localStorage.getItem("gemini_api_key") || "";
+        if (legacy.trim()) {
+          return legacy.split(",").map((k) => k.trim()).filter(Boolean);
+        }
+      } catch (_) {}
+      return [];
+    }
+
+    function saveKeysToStorage(keysArr) {
+      localStorage.setItem(STORAGE_KEYS_LIST, JSON.stringify(keysArr));
+      localStorage.setItem(STORAGE_KEY_COUNT, String(keysArr.length));
+      updateKeyBadge();
+    }
+
     function getApiKeys() {
-      return apiKeyInput.value
-        .split(",")
-        .map((k) => k.trim())
+      const inputs = keySlotsContainer.querySelectorAll(".api-slot-input");
+      return [...inputs]
+        .map((inp) => inp.value.trim())
         .filter((k) => k.length > 10);
     }
+
+    function updateKeyBadge() {
+      const validCount = getApiKeys().length;
+      if (validCount > 0) {
+        keyStatus.textContent = `${validCount} ${validCount === 1 ? "Key" : "Keys"} Saved`;
+        keyStatus.style.display = "inline-block";
+      } else {
+        keyStatus.style.display = "none";
+      }
+    }
+
+    // Dynamically builds N masked password boxes matching the number entered
+    function renderKeySlots(count) {
+      const safeCount = Math.max(1, Math.min(15, parseInt(count, 10) || 1));
+      keyCountInput.value = safeCount;
+
+      // Preserve currently typed values + stored values
+      const existingStored = loadStoredKeysArray();
+      const currentInputs = [...keySlotsContainer.querySelectorAll(".api-slot-input")].map((i) => i.value);
+      const mergedValues = [];
+      for (let i = 0; i < safeCount; i++) {
+        mergedValues[i] = currentInputs[i] !== undefined ? currentInputs[i] : (existingStored[i] || "");
+      }
+
+      keySlotsContainer.innerHTML = "";
+      for (let i = 0; i < safeCount; i++) {
+        const row = document.createElement("div");
+        row.className = "key-slot-row";
+
+        const tag = document.createElement("span");
+        tag.className = "key-tag";
+        tag.textContent = `API #${i + 1}`;
+
+        const input = document.createElement("input");
+        input.type = "password";
+        input.className = "api-slot-input";
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        input.placeholder = `Paste API Key #${i + 1} (AIzaSy...)`;
+        input.value = mergedValues[i] || "";
+
+        input.addEventListener("input", () => {
+          const allVals = [...keySlotsContainer.querySelectorAll(".api-slot-input")].map((el) => el.value.trim());
+          saveKeysToStorage(allVals);
+        });
+
+        row.appendChild(tag);
+        row.appendChild(input);
+        keySlotsContainer.appendChild(row);
+      }
+
+      saveKeysToStorage(mergedValues);
+    }
+
+    // Initialize key slots on page load
+    const initialStoredKeys = loadStoredKeysArray();
+    const initialCount = Math.max(
+      1,
+      parseInt(localStorage.getItem(STORAGE_KEY_COUNT) || "0", 10),
+      initialStoredKeys.length
+    );
+    renderKeySlots(initialCount);
+
+    keyCountInput.addEventListener("input", () => {
+      if (keyCountInput.value === "") return;
+      renderKeySlots(keyCountInput.value);
+    });
+
+    keyCountInput.addEventListener("change", () => {
+      renderKeySlots(keyCountInput.value);
+    });
+
+    document.getElementById("clearAllKeysBtn").addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEYS_LIST);
+      localStorage.removeItem(STORAGE_KEY_COUNT);
+      localStorage.removeItem("gemini_api_key");
+      keySlotsContainer.innerHTML = "";
+      renderKeySlots(1);
+      setLog("All API keys cleared from browser storage.");
+    });
 
     function setProgress(pct, label) {
       const clamped = Math.max(0, Math.min(100, Math.round(pct)));
@@ -234,15 +376,16 @@
       logEl.textContent = msg;
     }
 
-    // Fetch helper with explicit timeout so slow mobile connections never hang silently
-    async function fetchWithTimeout(url, options, timeoutMs = 60000) {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function fetchWithTimeout(url, options, timeoutMs = 65000) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         return await fetch(url, { ...options, signal: controller.signal });
       } catch (err) {
         if (err.name === "AbortError") {
-          throw new Error(`Network timeout after ${timeoutMs / 1000}s (check internet speed or try a shorter clip).`);
+          throw new Error(`Network timeout after ${timeoutMs / 1000}s.`);
         }
         throw err;
       } finally {
@@ -309,32 +452,6 @@
       }
     };
 
-    function syncKeyUI() {
-      const saved = localStorage.getItem("gemini_api_key") || "";
-      apiKeyInput.value = saved;
-      const count = getApiKeys().length;
-      if (count > 0) {
-        keyStatus.textContent = count > 1 ? `${count} Keys Saved` : "Saved in Browser";
-        keyStatus.style.display = "inline-block";
-      } else {
-        keyStatus.style.display = "none";
-      }
-    }
-    syncKeyUI();
-
-    apiKeyInput.addEventListener("input", () => {
-      const val = apiKeyInput.value.trim();
-      if (val) localStorage.setItem("gemini_api_key", val);
-      else localStorage.removeItem("gemini_api_key");
-      syncKeyUI();
-    });
-
-    document.getElementById("clearKeyBtn").addEventListener("click", () => {
-      localStorage.removeItem("gemini_api_key");
-      syncKeyUI();
-      setLog("API key cleared from browser storage.");
-    });
-
     document.getElementById("videoFile").addEventListener("change", (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -356,7 +473,6 @@
       return btoa(binary);
     }
 
-    // Extract lightweight 8kHz mono audio chunks (45s each = ~700KB per upload, fast on mobile!)
     async function extractAudioChunks(videoFile, chunkSec = 45) {
       const arrayBuf = await videoFile.arrayBuffer();
       const decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -439,58 +555,65 @@
       return new Uint8Array(out);
     }
 
-    // --- Active Gemini TTS with Multi-Key Auto-Rotation ---
+    // --- Active Gemini TTS with Multi-Key Auto-Rotation + 503 Backoff ---
     async function synthesizeSingleClip(audioCtx, promptText, voiceName) {
       const keys = getApiKeys();
-      if (!keys.length) throw new Error("No valid API key found.");
+      if (!keys.length) throw new Error("Please fill at least one API key slot first.");
 
       const ttsModels = ["gemini-3.8-flash-tts"];
       let lastErr = "";
 
       for (let kAttempt = 0; kAttempt < keys.length; kAttempt++) {
-        const currentKey = keys[(keyRotationIdx + kAttempt) % keys.length];
+        const slotIndex = (keyRotationIdx + kAttempt) % keys.length;
+        const currentKey = keys[slotIndex];
 
         for (const model of ttsModels) {
-          const res = await fetchWithTimeout(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: promptText }] }],
-                generationConfig: {
-                  responseModalities: ["AUDIO"],
-                  speechConfig: {
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName }
+          for (let retry = 0; retry < 2; retry++) {
+            const res = await fetchWithTimeout(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: promptText }] }],
+                  generationConfig: {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                      voiceConfig: {
+                        prebuiltVoiceConfig: { voiceName }
+                      }
                     }
                   }
-                }
-              })
-            },
-            45000
-          );
+                })
+              },
+              45000
+            );
 
-          if (res.ok) {
-            const data = await res.json();
-            const parts = data.candidates?.[0]?.content?.parts || [];
-            const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
-            if (!audioPart) {
-              const reason = data.candidates?.[0]?.finishReason || JSON.stringify(data);
-              lastErr = `${model} returned no audio (${reason})`;
-              continue;
+            if (res.ok) {
+              const data = await res.json();
+              const parts = data.candidates?.[0]?.content?.parts || [];
+              const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
+              if (!audioPart) {
+                const reason = data.candidates?.[0]?.finishReason || JSON.stringify(data);
+                lastErr = `${model} returned no audio (${reason})`;
+                continue;
+              }
+              keyRotationIdx = (slotIndex + 1) % keys.length;
+
+              const binStr = atob(audioPart.inlineData.data);
+              const bytes = new Uint8Array(binStr.length);
+              for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+              const wavBytes = pcm16ToWav(bytes, 24000);
+              return await audioCtx.decodeAudioData(wavBytes.buffer);
+            } else {
+              const errBody = await res.text();
+              lastErr = `API #${slotIndex + 1} HTTP ${res.status} (${model}): ${errBody}`;
+              if (res.status === 503 && retry === 0) {
+                await sleep(2000);
+                continue;
+              }
+              if (res.status === 429) break;
             }
-            keyRotationIdx = (keyRotationIdx + kAttempt + 1) % keys.length;
-
-            const binStr = atob(audioPart.inlineData.data);
-            const bytes = new Uint8Array(binStr.length);
-            for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-            const wavBytes = pcm16ToWav(bytes, 24000);
-            return await audioCtx.decodeAudioData(wavBytes.buffer);
-          } else {
-            const errBody = await res.text();
-            lastErr = `HTTP ${res.status} (${model}): ${errBody}`;
-            if (res.status === 429) break;
           }
         }
       }
@@ -499,7 +622,7 @@
 
     // --- Voice Audition Preview ---
     async function previewSelectedVoice(selectEl, btnEl, sampleLine) {
-      if (!getApiKeys().length) return alert("Paste your Google AI Studio API key first.");
+      if (!getApiKeys().length) return alert("Please fill at least one API key slot first.");
 
       const preset = VOICE_PRESETS[selectEl.value] || VOICE_PRESETS.casual_male;
       const textToSpeak = (sampleLine && sampleLine.trim()) ? sampleLine.trim() : preset.demoText;
@@ -529,12 +652,12 @@
       }
     }
 
-    // --- STEP 1: Chunked Full-Video Scanner (Works smoothly even on slow mobile uploads) ---
+    // --- STEP 1: Chunked Full-Video Scanner with Multi-Key Rotation & 503 Retry ---
     document.getElementById("scanBtn").addEventListener("click", async () => {
       const keys = getApiKeys();
       const file = document.getElementById("videoFile").files[0];
 
-      if (!keys.length) return alert("Please paste your Google AI Studio API key first.");
+      if (!keys.length) return alert("Please fill at least one Google AI Studio API key slot first.");
       if (!file) return alert("Please select a video file first.");
 
       const scanBtn = document.getElementById("scanBtn");
@@ -547,17 +670,23 @@
         setLog("1/2 Extracting lightweight 8kHz audio chunks...");
         const { chunks, durationSec } = await extractAudioChunks(file, 45);
 
-        const models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"];
+        const models = [
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite",
+          "gemini-3.6-flash",
+          "gemini-4-hydrogen",
+          "gemini-4-argon"
+        ];
         const allCharactersMap = new Map();
         const allTurns = [];
         let usedModel = "";
+        let failedChunks = 0;
 
         for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
           const chunk = chunks[cIdx];
           const chunkMs = Math.round(chunk.durationSec * 1000);
           const pct = 15 + ((cIdx / chunks.length) * 80);
           setProgress(pct, `Scanning segment ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB)...`);
-          setLog(`2/2 Uploading & scanning part ${cIdx + 1}/${chunks.length} (${(chunk.offsetMs/1000).toFixed(0)}s - ${((chunk.offsetMs+chunkMs)/1000).toFixed(0)}s, ${chunk.sizeKb} KB)...`);
 
           const existingRoster = allCharactersMap.size > 0
             ? `Already identified characters so far (reuse their exact character_id if the same voice speaks again!):\n${JSON.stringify([...allCharactersMap.values()])}`
@@ -595,44 +724,61 @@ Strict Rules:
           let lastErr = "";
 
           for (const model of models) {
-            setLog(`2/2 Part ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB) → Querying ${model}...`);
-            try {
-              const res = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(keys[0])}`,
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    contents: [{
-                      parts: [
-                        { inline_data: { mime_type: "audio/wav", data: chunk.wavBase64 } },
-                        { text: prompt }
-                      ]
-                    }],
-                    generationConfig: {
-                      responseMimeType: "application/json",
-                      temperature: 0.2,
-                      thinkingConfig: { thinkingBudget: 0 }
-                    }
-                  })
-                },
-                65000
-              );
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const keyIdx = (cIdx + attempt) % keys.length;
+              setLog(`2/2 Part ${cIdx + 1}/${chunks.length} (${chunk.sizeKb} KB) → API #${keyIdx + 1} (${model}${attempt > 0 ? ", retry" : ""})...`);
+              try {
+                const activeKey = keys[keyIdx];
+                const res = await fetchWithTimeout(
+                  `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(activeKey)}`,
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      contents: [{
+                        parts: [
+                          { inline_data: { mime_type: "audio/wav", data: chunk.wavBase64 } },
+                          { text: prompt }
+                        ]
+                      }],
+                      generationConfig: {
+                        responseMimeType: "application/json",
+                        temperature: 0.2,
+                        thinkingConfig: { thinkingBudget: 0 }
+                      }
+                    })
+                  },
+                  65000
+                );
 
-              if (res.ok) {
-                const data = await res.json();
-                chunkParsed = JSON.parse(data.candidates[0].content.parts[0].text);
-                usedModel = model;
-                break;
-              } else {
-                lastErr = `HTTP ${res.status} (${model}): ${await res.text()}`;
+                if (res.ok) {
+                  const data = await res.json();
+                  chunkParsed = JSON.parse(data.candidates[0].content.parts[0].text);
+                  usedModel = model;
+                  break;
+                } else {
+                  lastErr = `API #${keyIdx + 1} HTTP ${res.status} (${model}): ${await res.text()}`;
+                  if (res.status === 503 || res.status === 429) {
+                    setLog(`⚠️ ${model} busy (HTTP ${res.status}) — switching/retrying in 2s...`);
+                    await sleep(2000);
+                    continue;
+                  }
+                  break;
+                }
+              } catch (reqErr) {
+                lastErr = `${model}: ${reqErr.message}`;
+                await sleep(1500);
               }
-            } catch (reqErr) {
-              lastErr = `${model}: ${reqErr.message}`;
             }
+            if (chunkParsed) break;
           }
 
           if (!chunkParsed) {
+            if (allTurns.length > 0) {
+              failedChunks++;
+              setLog(`⚠️ Segment ${cIdx + 1} skipped due to server spike. Keeping earlier segments!`);
+              continue;
+            }
             throw new Error(`Segment ${cIdx + 1} failed:\n${lastErr}`);
           }
 
@@ -658,7 +804,6 @@ Strict Rules:
           throw new Error("No speakers detected in this video.");
         }
 
-        // Sort & merge back-to-back turns from the same character within 650ms
         allTurns.sort((a, b) => a.start_ms - b.start_ms);
         const mergedTurns = [];
         for (const t of allTurns) {
@@ -682,7 +827,8 @@ Strict Rules:
         renderCastingUI(scannedState.characters);
         document.getElementById("castingCard").style.display = "block";
         setProgress(100, "Scan complete!");
-        setLog(`✅ Detected ${scannedState.characters.length} speaker(s) & ${scannedState.turns.length} dialogue blocks across ${durationSec.toFixed(1)}s using ${usedModel}!`);
+        const note = failedChunks > 0 ? ` (${failedChunks} tail segment skipped due to 503 spike)` : "";
+        setLog(`✅ Detected ${scannedState.characters.length} speaker(s) & ${scannedState.turns.length} dialogue blocks across ${durationSec.toFixed(1)}s using ${usedModel}${note}!`);
       } catch (err) {
         setProgress(0, "Scan failed");
         setLog("❌ Scan Error:\n" + err.message);
@@ -882,7 +1028,7 @@ Strict Rules:
           const clipBuf = await synthesizeSingleClip(tempCtx, prompt, preset.geminiVoice);
 
           if (i < turns.length - 1) {
-            await new Promise((r) => setTimeout(r, 850));
+            await sleep(850);
           }
 
           const src = offlineCtx.createBufferSource();

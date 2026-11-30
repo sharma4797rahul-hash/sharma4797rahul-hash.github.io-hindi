@@ -169,12 +169,12 @@
 </head>
 <body>
   <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
-  <div class="sub">100% Pure GitHub Pages — Free-Tier Models Only + Multi-Key Slots + Chunked Scanner</div>
+  <div class="sub">100% Pure GitHub Pages — Free Gemini Script Scanner + Unlimited Indian Hinglish TTS</div>
 
   <!-- Step 1: Dynamic Multi-API Key Slots & Video Upload -->
   <div class="card">
     <label style="margin-top:0;">
-      1. Number of Google AI Studio API Keys
+      1. Number of Google AI Studio API Keys (Used for Free Video Scanning & Translation)
       <span id="keyStatus" class="badge" style="display:none;">0 Keys Saved</span>
     </label>
     <div class="key-count-bar">
@@ -184,7 +184,7 @@
     </div>
 
     <div id="keySlotsContainer" class="key-slot-list"></div>
-    <div class="hint">All keys are masked (••••••••) and saved privately inside your own browser's local storage.</div>
+    <div class="hint">Keys from separate Google accounts multiply your free daily scan quota. All keys stay masked in browser storage.</div>
 
     <label>2. Upload Video Clip (.mp4 — Supports 2–3 min videos via smart chunking)</label>
     <input type="file" id="videoFile" accept="video/mp4,video/*" />
@@ -204,7 +204,7 @@
       <span id="progressPct">0%</span>
     </div>
 
-    <div id="log">Ready. Enter how many API keys you want to use, fill the masked boxes, pick a video, and click Scan.</div>
+    <div id="log">Ready. Fill at least one API key slot, pick a video, and click Step 1 to scan.</div>
   </div>
 
   <!-- Step 2: Character Casting & Settings -->
@@ -212,11 +212,17 @@
     <h3 style="margin-top:0;">🎭 Step 2: Audition & Cast Indian Voices (All Detected Speakers)</h3>
     <div id="castingList"></div>
 
+    <label>Voice Synthesis Engine:</label>
+    <select id="ttsModeSelect">
+      <option value="unlimited_indian" selected>♾️ Unlimited Indian Hinglish Voice Engine (No 429 Quota Limit — Recommended)</option>
+      <option value="gemini_paid">💳 Gemini 3.8 Flash TTS (Requires Paid Billing / Separate Project Quota)</option>
+    </select>
+
     <label>Speaking Speed Pacing:</label>
     <select id="paceSelect">
-      <option value="0.92" selected>Natural & Clear (0.92x — Best for Indian Hinglish)</option>
-      <option value="1.0">Normal Standard Speed (1.0x)</option>
-      <option value="0.85">Relaxed / Dramatic Slow (0.85x)</option>
+      <option value="0.96" selected>Natural & Clear (0.96x — Best for Indian Hinglish)</option>
+      <option value="1.05">Slightly Brisk (1.05x)</option>
+      <option value="0.88">Relaxed / Dramatic Slow (0.88x)</option>
     </select>
 
     <label>Output Video Quality (Set before generating & downloading):</label>
@@ -389,61 +395,78 @@
       }
     }
 
+    // Distinct Indian Voice Profiles (Detune shifts vocal timbre + pitch cleanly in Web Audio API)
     const VOICE_PRESETS = {
       "hero_male": {
         label: "🇮🇳 Young Hero / Main Male (Energetic)",
         geminiVoice: "Puck",
-        detune: 40,
-        style: "energetic young Indian male hero, clear unhurried Delhi/Mumbai urban Hinglish accent",
+        ttsLang: "hi",
+        detune: -240,
+        rateBoost: 1.04,
+        style: "energetic young Indian male hero, Delhi/Mumbai urban Hinglish accent",
         demoText: "अरे यार, टेंशन मत ले! इस बार तो गेम हम ही जीतेंगे, बिल्कुल फुल पावर के साथ!"
       },
       "casual_male": {
         label: "🇮🇳 Casual Natural Male (Friend / Boy)",
         geminiVoice: "Charon",
-        detune: 0,
-        style: "relaxed everyday Indian male, natural unhurried conversational Hinglish accent",
+        ttsLang: "hi",
+        detune: -320,
+        rateBoost: 1.0,
+        style: "relaxed everyday Indian male, conversational Hinglish accent",
         demoText: "भाई सच बताऊं तो मुझे भी पहले यही लगा था, पर अब पूरा सीन ही चेंज हो गया है।"
       },
       "deep_male": {
         label: "🇮🇳 Deep Serious / Villain / Boss Male",
         geminiVoice: "Fenrir",
-        detune: -160,
-        style: "deep, serious, authoritative Indian male boss/villain, clear unhurried Hinglish accent",
+        ttsLang: "hi",
+        detune: -480,
+        rateBoost: 0.94,
+        style: "deep, serious, authoritative Indian male boss/villain",
         demoText: "तुम्हें क्या लगा था, तुम मेरे प्लान को इतनी आसानी से रोक लोगे? ये तो बस शुरुआत है।"
       },
       "calm_male": {
         label: "🇮🇳 Calm / Elder / Narrator Male",
         geminiVoice: "Orus",
-        detune: -70,
-        style: "calm, composed, mature Indian male narrator, clear unhurried Hinglish accent",
+        ttsLang: "en-IN",
+        detune: -360,
+        rateBoost: 0.96,
+        style: "calm, mature Indian male narrator",
         demoText: "हर फैसले की एक कीमत होती है, और सही वक्त आने पर सच्चाई सबके सामने आ ही जाती है।"
       },
       "energetic_female": {
         label: "🇮🇳 Young Energetic Female (Main Lead)",
         geminiVoice: "Aoede",
-        detune: 50,
-        style: "lively, expressive young Indian female lead, clear unhurried urban Hinglish accent",
+        ttsLang: "hi",
+        detune: 110,
+        rateBoost: 1.05,
+        style: "lively, expressive young Indian female lead",
         demoText: "हेल्लो! तुम इतनी देर से कहाँ थे? जल्दी चलो, वरना पूरा प्लान मिस हो जाएगा!"
       },
       "soft_female": {
         label: "🇮🇳 Warm / Soft / Caring Female",
         geminiVoice: "Kore",
+        ttsLang: "hi",
         detune: 0,
-        style: "warm, gentle, caring Indian female voice, clear unhurried Hinglish accent",
+        rateBoost: 0.98,
+        style: "warm, gentle, caring Indian female voice",
         demoText: "फ़िक्र मत करो, सब ठीक हो जाएगा। मैं हमेशा तुम्हारे साथ खड़ी हूँ।"
       },
       "bold_female": {
         label: "🇮🇳 Bold / Mature / Serious Female",
         geminiVoice: "Leda",
-        detune: -100,
-        style: "confident, sharp, mature Indian female voice, clear unhurried Hinglish accent",
+        ttsLang: "en-IN",
+        detune: -90,
+        rateBoost: 1.0,
+        style: "confident, sharp, mature Indian female voice",
         demoText: "मुझे एक्सक्यूज़ेस नहीं, रिज़ल्ट्स चाहिए। आज के बाद कोई गलती नहीं होनी चाहिए।"
       },
       "cute_female": {
         label: "🇮🇳 Sweet / Younger Girl / Sister Voice",
         geminiVoice: "Zephyr",
-        detune: 110,
-        style: "sweet, bright younger Indian girl voice, clear unhurried Hinglish accent",
+        ttsLang: "hi",
+        detune: 220,
+        rateBoost: 1.06,
+        style: "sweet, bright younger Indian girl voice",
         demoText: "भैया, जल्दी देखो ना! वहाँ कुछ बहुत ही अजीब हो रहा है!"
       }
     };
@@ -551,8 +574,74 @@
       return new Uint8Array(out);
     }
 
-    // --- Free-Tier Gemini TTS with Multi-Key Rotation + Lite TTS Fallback ---
-    async function synthesizeSingleClip(audioCtx, promptText, voiceName) {
+    // Split long Hinglish text into <=180-char chunks at punctuation boundaries for Google TTS
+    function splitTextForTts(text, maxLen = 180) {
+      const sentences = text.match(/[^।.!?]+[।.!?]*/g) || [text];
+      const parts = [];
+      let current = "";
+      for (const s of sentences) {
+        if ((current + s).length <= maxLen) {
+          current += s;
+        } else {
+          if (current.trim()) parts.push(current.trim());
+          current = s.trim();
+        }
+      }
+      if (current.trim()) parts.push(current.trim());
+      return parts.length ? parts : [text.slice(0, maxLen)];
+    }
+
+    // Concatenate multiple AudioBuffers seamlessly
+    function concatAudioBuffers(audioCtx, buffers) {
+      if (buffers.length === 1) return buffers[0];
+      const totalLen = buffers.reduce((sum, b) => sum + b.length, 0);
+      const out = audioCtx.createBuffer(1, totalLen, buffers[0].sampleRate);
+      const ch = out.getChannelData(0);
+      let offset = 0;
+      for (const b of buffers) {
+        ch.set(b.getChannelData(0), offset);
+        offset += b.length;
+      }
+      return out;
+    }
+
+    // --- Unlimited Indian Hinglish TTS Engine (Fetches real MP3 audio buffer via CORS-safe proxy) ---
+    async function synthesizeUnlimitedIndianTTS(audioCtx, text, langCode = "hi") {
+      const chunks = splitTextForTts(text, 175);
+      const decodedParts = [];
+
+      for (const chunkText of chunks) {
+        const encodedQ = encodeURIComponent(chunkText);
+        const directUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodedQ}&tl=${langCode}&client=tw-ob`;
+        const endpoints = [
+          `https://api.allorigins.win/raw?url=${encodeURIComponent(directUrl)}`,
+          `https://corsproxy.io/?${encodeURIComponent(directUrl)}`
+        ];
+
+        let buf = null;
+        for (const url of endpoints) {
+          try {
+            const res = await fetchWithTimeout(url, {}, 20000);
+            if (!res.ok) continue;
+            const arrBuf = await res.arrayBuffer();
+            if (arrBuf.byteLength < 400) continue;
+            buf = await audioCtx.decodeAudioData(arrBuf);
+            break;
+          } catch (_) {
+            continue;
+          }
+        }
+        if (!buf) {
+          throw new Error("Could not fetch Indian TTS audio stream (check internet connection).");
+        }
+        decodedParts.push(buf);
+      }
+
+      return concatAudioBuffers(audioCtx, decodedParts);
+    }
+
+    // --- Optional Paid Gemini TTS Engine ---
+    async function synthesizeGeminiPaidTTS(audioCtx, promptText, voiceName) {
       const keys = getApiKeys();
       if (!keys.length) throw new Error("Please fill at least one API key slot first.");
 
@@ -564,63 +653,60 @@
         const currentKey = keys[slotIndex];
 
         for (const model of ttsModels) {
-          for (let retry = 0; retry < 2; retry++) {
-            const res = await fetchWithTimeout(
-              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`,
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  contents: [{ parts: [{ text: promptText }] }],
-                  generationConfig: {
-                    responseModalities: ["AUDIO"],
-                    speechConfig: {
-                      voiceConfig: {
-                        prebuiltVoiceConfig: { voiceName }
-                      }
+          const res = await fetchWithTimeout(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: promptText }] }],
+                generationConfig: {
+                  responseModalities: ["AUDIO"],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName }
                     }
                   }
-                })
-              },
-              45000
-            );
+                }
+              })
+            },
+            45000
+          );
 
-            if (res.ok) {
-              const data = await res.json();
-              const parts = data.candidates?.[0]?.content?.parts || [];
-              const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
-              if (!audioPart) {
-                const reason = data.candidates?.[0]?.finishReason || "NO_AUDIO";
-                errors.push(`API #${slotIndex + 1} (${model}): empty audio (${reason})`);
-                continue;
-              }
-              keyRotationIdx = (slotIndex + 1) % keys.length;
-
-              const binStr = atob(audioPart.inlineData.data);
-              const bytes = new Uint8Array(binStr.length);
-              for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-              const wavBytes = pcm16ToWav(bytes, 24000);
-              return await audioCtx.decodeAudioData(wavBytes.buffer);
-            } else {
-              const errBody = await res.text();
-              errors.push(`API #${slotIndex + 1} HTTP ${res.status} (${model}): ${errBody.slice(0, 140)}`);
-              if (res.status === 503 && retry === 0) {
-                await sleep(2000);
-                continue;
-              }
-              if (res.status === 429) break;
-            }
+          if (res.ok) {
+            const data = await res.json();
+            const parts = data.candidates?.[0]?.content?.parts || [];
+            const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
+            if (!audioPart) continue;
+            keyRotationIdx = (slotIndex + 1) % keys.length;
+            const binStr = atob(audioPart.inlineData.data);
+            const bytes = new Uint8Array(binStr.length);
+            for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+            return await audioCtx.decodeAudioData(pcm16ToWav(bytes, 24000).buffer);
+          } else {
+            errors.push(`API #${slotIndex + 1} (${model}): HTTP ${res.status}`);
+            if (res.status === 429) break;
           }
         }
       }
-      throw new Error(errors.join("\n"));
+      throw new Error(`Gemini TTS requires a paid billing project (429 Free Tier exhausted):\n${errors.join("\n")}`);
     }
 
-    // --- Voice Audition Preview ---
-    async function previewSelectedVoice(selectEl, btnEl, sampleLine) {
-      if (!getApiKeys().length) return alert("Please fill at least one API key slot first.");
+    // --- Unified Voice Generator (Uses Unlimited Indian Engine by default, with automatic fallback) ---
+    async function generateCharacterVoiceBuffer(audioCtx, text, preset, mode) {
+      if (mode === "gemini_paid") {
+        const prompt = `Speak at a clear, unhurried pace in an authentic Indian Hinglish accent (${preset.style}): "${text}"`;
+        const buf = await synthesizeGeminiPaidTTS(audioCtx, prompt, preset.geminiVoice);
+        return { buffer: buf, applyDetune: false };
+      }
+      const buf = await synthesizeUnlimitedIndianTTS(audioCtx, text, preset.ttsLang);
+      return { buffer: buf, applyDetune: true };
+    }
 
+    // --- Voice Audition Preview ("🔊 Hear") ---
+    async function previewSelectedVoice(selectEl, btnEl, sampleLine) {
       const preset = VOICE_PRESETS[selectEl.value] || VOICE_PRESETS.casual_male;
+      const mode = document.getElementById("ttsModeSelect")?.value || "unlimited_indian";
       const textToSpeak = (sampleLine && sampleLine.trim()) ? sampleLine.trim() : preset.demoText;
 
       const origText = btnEl.textContent;
@@ -630,12 +716,13 @@
 
       try {
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
-        const prompt = `Speak at a clear, unhurried pace in an authentic Indian Hinglish accent (${preset.style}): ${textToSpeak}`;
-        const buf = await synthesizeSingleClip(audioCtx, prompt, preset.geminiVoice);
+        const { buffer, applyDetune } = await generateCharacterVoiceBuffer(audioCtx, textToSpeak, preset, mode);
         const src = audioCtx.createBufferSource();
-        src.buffer = buf;
-        src.detune.value = preset.detune;
-        src.playbackRate.value = 0.92;
+        src.buffer = buffer;
+        if (applyDetune) {
+          src.detune.value = preset.detune;
+          src.playbackRate.value = preset.rateBoost;
+        }
         src.connect(audioCtx.destination);
         src.start(0);
         setLog(`🔊 Playing ${preset.label}: "${textToSpeak}"`);
@@ -648,7 +735,7 @@
       }
     }
 
-    // --- STEP 1: Chunked Full-Video Scanner (Free-Tier Models Only + Multi-Key Rotation) ---
+    // --- STEP 1: Chunked Full-Video Scanner (Free-Tier Gemini Models) ---
     document.getElementById("scanBtn").addEventListener("click", async () => {
       const keys = getApiKeys();
       const file = document.getElementById("videoFile").files[0];
@@ -666,7 +753,6 @@
         setLog("1/2 Extracting lightweight 8kHz audio chunks...");
         const { chunks, durationSec } = await extractAudioChunks(file, 45);
 
-        // Strictly active Free-Tier multimodal models (zero paid-only limit:0 models)
         const freeModels = [
           "gemini-3.8-flash",
           "gemini-3.5-flash-lite",
@@ -720,7 +806,6 @@ Strict Rules:
           let chunkParsed = null;
           const attemptErrors = [];
 
-          // Rotate across API keys and Free-Tier models
           for (let kOffset = 0; kOffset < keys.length; kOffset++) {
             const keyIdx = (cIdx + kOffset) % keys.length;
             const activeKey = keys[keyIdx];
@@ -992,7 +1077,7 @@ Strict Rules:
 
     // --- STEP 3: Generate Every Character's Voice & Place at Exact Timestamps ---
     document.getElementById("dubBtn").addEventListener("click", async () => {
-      if (!getApiKeys().length || !scannedState) return;
+      if (!scannedState) return;
 
       const dubBtn = document.getElementById("dubBtn");
       dubBtn.disabled = true;
@@ -1005,7 +1090,8 @@ Strict Rules:
         });
 
         const selectedQuality = document.getElementById("qualitySelect").value;
-        const basePace = parseFloat(document.getElementById("paceSelect").value) || 0.92;
+        const basePace = parseFloat(document.getElementById("paceSelect").value) || 0.96;
+        const ttsMode = document.getElementById("ttsModeSelect").value;
         const turns = scannedState.turns.filter((t) => t.hinglish_text && t.hinglish_text.trim());
         if (!turns.length) throw new Error("No dialogue lines found to dub.");
 
@@ -1022,16 +1108,18 @@ Strict Rules:
           setProgress(pct, `Generating voice ${i + 1}/${turns.length} (${t.character_id})...`);
           setLog(`Synthesizing block ${i + 1}/${turns.length} [${(t.start_ms/1000).toFixed(1)}s] (${preset.label})...`);
 
-          const prompt = `Speak at a clear, natural, unhurried pace in an authentic Indian Hinglish accent (${preset.style}): "${t.hinglish_text.trim()}"`;
-          const clipBuf = await synthesizeSingleClip(tempCtx, prompt, preset.geminiVoice);
-
-          if (i < turns.length - 1) {
-            await sleep(850);
-          }
+          const { buffer: clipBuf, applyDetune } = await generateCharacterVoiceBuffer(
+            tempCtx,
+            t.hinglish_text.trim(),
+            preset,
+            ttsMode
+          );
 
           const src = offlineCtx.createBufferSource();
           src.buffer = clipBuf;
-          src.detune.value = preset.detune;
+          if (applyDetune) {
+            src.detune.value = preset.detune;
+          }
 
           const startSec = Math.max(0, t.start_ms / 1000);
           const nextStartSec = (i + 1 < turns.length)
@@ -1039,10 +1127,11 @@ Strict Rules:
             : scannedState.durationSec;
           const maxAvailableSec = Math.max(0.6, nextStartSec - startSec);
 
-          let effectiveRate = basePace;
-          const naturalDuration = clipBuf.duration / basePace;
+          const voicePace = applyDetune ? (basePace * preset.rateBoost) : basePace;
+          let effectiveRate = voicePace;
+          const naturalDuration = clipBuf.duration / voicePace;
           if (naturalDuration > maxAvailableSec) {
-            effectiveRate = Math.min(1.22, clipBuf.duration / maxAvailableSec);
+            effectiveRate = Math.min(1.25, clipBuf.duration / maxAvailableSec);
           }
 
           src.playbackRate.value = effectiveRate;

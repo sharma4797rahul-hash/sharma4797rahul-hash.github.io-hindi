@@ -72,6 +72,7 @@
       color: #6ee7b7;
       margin-left: 0.4rem;
     }
+    .hint { font-size: 0.78rem; color: #94a3b8; margin-top: 0.3rem; }
     .cast-row {
       display: grid;
       grid-template-columns: 1.15fr 1fr;
@@ -135,18 +136,19 @@
 </head>
 <body>
   <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
-  <div class="sub">100% Pure GitHub Pages — Up to 6 Distinct Speakers + Full-Timeline Timestamp Sync</div>
+  <div class="sub">100% Pure GitHub Pages — Multi-Key Auto-Rotation + Up to 6 Speakers + Full Timeline Sync</div>
 
   <!-- Step 1: API Key & Video Upload -->
   <div class="card">
     <label>
-      1. Google AI Studio API Key
+      1. Google AI Studio API Key(s)
       <span id="keyStatus" class="badge" style="display:none;">Saved in Browser</span>
     </label>
     <div class="row-flex">
-      <input type="password" id="apiKey" placeholder="Paste AIzaSy... once (saved locally in browser)" />
+      <input type="password" id="apiKey" placeholder="Paste 1 or more AIzaSy... keys separated by commas" />
       <button type="button" class="btn-small" id="clearKeyBtn">Clear</button>
     </div>
+    <div class="hint">Tip: You can paste multiple free AI Studio keys separated by commas (key1, key2) to multiply your daily TTS quota automatically.</div>
 
     <label>2. Upload Video Clip (.mp4, recommended under 60s)</label>
     <input type="file" id="videoFile" accept="video/mp4,video/*" />
@@ -166,7 +168,7 @@
       <span id="progressPct">0%</span>
     </div>
 
-    <div id="log">Ready. Paste your API key once, pick a video to preview it, and click Scan.</div>
+    <div id="log">Ready. Paste your API key(s) once, pick a video to preview it, and click Scan.</div>
   </div>
 
   <!-- Step 2: Character Casting & Settings -->
@@ -212,6 +214,14 @@
     let sourceBlobUrl = null;
     let outputBlob = null;
     let outputExt = "mp4";
+    let keyRotationIdx = 0;
+
+    function getApiKeys() {
+      return apiKeyInput.value
+        .split(",")
+        .map((k) => k.trim())
+        .filter((k) => k.length > 10);
+    }
 
     function setProgress(pct, label) {
       const clamped = Math.max(0, Math.min(100, Math.round(pct)));
@@ -224,7 +234,6 @@
       logEl.textContent = msg;
     }
 
-    // 8 Distinct Indian Hinglish Voice Presets (Unique Gemini Voices + Pitch Tuning)
     const VOICE_PRESETS = {
       "hero_male": {
         label: "🇮🇳 Young Hero / Main Male (Energetic)",
@@ -287,7 +296,13 @@
     function syncKeyUI() {
       const saved = localStorage.getItem("gemini_api_key") || "";
       apiKeyInput.value = saved;
-      keyStatus.style.display = saved ? "inline-block" : "none";
+      const count = getApiKeys().length;
+      if (count > 0) {
+        keyStatus.textContent = count > 1 ? `${count} Keys Saved` : "Saved in Browser";
+        keyStatus.style.display = "inline-block";
+      } else {
+        keyStatus.style.display = "none";
+      }
     }
     syncKeyUI();
 
@@ -295,7 +310,7 @@
       const val = apiKeyInput.value.trim();
       if (val) localStorage.setItem("gemini_api_key", val);
       else localStorage.removeItem("gemini_api_key");
-      keyStatus.style.display = val ? "inline-block" : "none";
+      syncKeyUI();
     });
 
     document.getElementById("clearKeyBtn").addEventListener("click", () => {
@@ -393,46 +408,61 @@
       return new Uint8Array(out);
     }
 
-    // --- Single-Speaker Gemini TTS Call (Supports Unlimited Cast Sizes) ---
-    async function synthesizeSingleClip(apiKey, audioCtx, promptText, voiceName) {
-      const ttsModels = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
+    // --- Active Gemini TTS with Multi-Key Auto-Rotation & Accurate Error Reporting ---
+    async function synthesizeSingleClip(audioCtx, promptText, voiceName) {
+      const keys = getApiKeys();
+      if (!keys.length) throw new Error("No valid API key found.");
+
+      const ttsModels = ["gemini-3.8-flash-tts"];
       let lastErr = "";
 
-      for (const model of ttsModels) {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: promptText }] }],
-              generationConfig: {
-                responseModalities: ["AUDIO"],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName }
+      // Try across all provided API keys before giving up
+      for (let kAttempt = 0; kAttempt < keys.length; kAttempt++) {
+        const currentKey = keys[(keyRotationIdx + kAttempt) % keys.length];
+
+        for (const model of ttsModels) {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: promptText }] }],
+                generationConfig: {
+                  responseModalities: ["AUDIO"],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName }
+                    }
                   }
                 }
-              }
-            })
-          }
-        );
+              })
+            }
+          );
 
-        if (res.ok) {
-          const data = await res.json();
-          const parts = data.candidates?.[0]?.content?.parts || [];
-          const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
-          if (!audioPart) {
-            lastErr = `${model} returned no audio`;
-            continue;
+          if (res.ok) {
+            const data = await res.json();
+            const parts = data.candidates?.[0]?.content?.parts || [];
+            const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
+            if (!audioPart) {
+              const reason = data.candidates?.[0]?.finishReason || JSON.stringify(data);
+              lastErr = `${model} returned no audio (${reason})`;
+              continue;
+            }
+            // Advance key index so load spreads evenly across keys
+            keyRotationIdx = (keyRotationIdx + kAttempt + 1) % keys.length;
+
+            const binStr = atob(audioPart.inlineData.data);
+            const bytes = new Uint8Array(binStr.length);
+            for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+            const wavBytes = pcm16ToWav(bytes, 24000);
+            return await audioCtx.decodeAudioData(wavBytes.buffer);
+          } else {
+            const errBody = await res.text();
+            lastErr = `HTTP ${res.status} (${model}): ${errBody}`;
+            // If 429 quota exceeded on this key, immediately rotate to the next key
+            if (res.status === 429) break;
           }
-          const binStr = atob(audioPart.inlineData.data);
-          const bytes = new Uint8Array(binStr.length);
-          for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-          const wavBytes = pcm16ToWav(bytes, 24000);
-          return await audioCtx.decodeAudioData(wavBytes.buffer);
-        } else {
-          lastErr = `HTTP ${res.status} (${model}): ${await res.text()}`;
         }
       }
       throw new Error(lastErr);
@@ -440,8 +470,7 @@
 
     // --- Voice Audition Preview ---
     async function previewSelectedVoice(selectEl, btnEl, sampleLine) {
-      const apiKey = apiKeyInput.value.trim();
-      if (!apiKey) return alert("Paste your Google AI Studio API key first.");
+      if (!getApiKeys().length) return alert("Paste your Google AI Studio API key first.");
 
       const preset = VOICE_PRESETS[selectEl.value] || VOICE_PRESETS.casual_male;
       const textToSpeak = (sampleLine && sampleLine.trim()) ? sampleLine.trim() : preset.demoText;
@@ -454,7 +483,7 @@
       try {
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
         const prompt = `Speak at a clear, unhurried pace in an authentic Indian Hinglish accent (${preset.style}): ${textToSpeak}`;
-        const buf = await synthesizeSingleClip(apiKey, audioCtx, prompt, preset.geminiVoice);
+        const buf = await synthesizeSingleClip(audioCtx, prompt, preset.geminiVoice);
         const src = audioCtx.createBufferSource();
         src.buffer = buf;
         src.detune.value = preset.detune;
@@ -464,7 +493,7 @@
         setLog(`🔊 Playing ${preset.label}: "${textToSpeak}"`);
         src.onended = () => audioCtx.close();
       } catch (err) {
-        setLog(`⚠️ Preview error: ${err.message}`);
+        setLog(`⚠️ Preview error:\n${err.message}`);
       } finally {
         btnEl.disabled = false;
         btnEl.textContent = origText;
@@ -473,10 +502,10 @@
 
     // --- STEP 1: Scan ENTIRE Video Timeline & Detect All Speakers (Up to 6) ---
     document.getElementById("scanBtn").addEventListener("click", async () => {
-      const apiKey = apiKeyInput.value.trim();
+      const keys = getApiKeys();
       const file = document.getElementById("videoFile").files[0];
 
-      if (!apiKey) return alert("Please paste your Google AI Studio API key first.");
+      if (!keys.length) return alert("Please paste your Google AI Studio API key first.");
       if (!file) return alert("Please select a video file first.");
 
       const scanBtn = document.getElementById("scanBtn");
@@ -529,7 +558,7 @@ Strict Rules:
 
         for (const model of models) {
           const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(keys[0])}`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -558,18 +587,32 @@ Strict Rules:
           throw new Error(lastErr || "No speakers detected in this video.");
         }
 
+        // Merge back-to-back turns from the exact same character within 600ms to save TTS quota
+        const rawTurns = (parsed.turns || []).sort((a, b) => a.start_ms - b.start_ms);
+        const mergedTurns = [];
+        for (const t of rawTurns) {
+          if (!t.hinglish_text?.trim()) continue;
+          const prev = mergedTurns[mergedTurns.length - 1];
+          if (prev && prev.character_id === t.character_id && (t.start_ms - prev.end_ms) <= 600) {
+            prev.end_ms = Math.max(prev.end_ms, t.end_ms);
+            prev.hinglish_text = `${prev.hinglish_text.trim()} ${t.hinglish_text.trim()}`;
+          } else {
+            mergedTurns.push({ ...t });
+          }
+        }
+
         scannedState = {
           videoFile: file,
           durationSec,
           characters: parsed.characters.slice(0, 6),
-          turns: (parsed.turns || []).sort((a, b) => a.start_ms - b.start_ms),
+          turns: mergedTurns,
           usedModel
         };
 
         renderCastingUI(scannedState.characters);
         document.getElementById("castingCard").style.display = "block";
         setProgress(100, "Scan complete!");
-        setLog(`✅ Detected ${scannedState.characters.length} speaker(s) & ${scannedState.turns.length} lines across ${durationSec.toFixed(1)}s using ${usedModel}!`);
+        setLog(`✅ Detected ${scannedState.characters.length} speaker(s) & ${scannedState.turns.length} dialogue blocks across ${durationSec.toFixed(1)}s using ${usedModel}!`);
       } catch (err) {
         setProgress(0, "Scan failed");
         setLog("❌ Scan Error:\n" + err.message);
@@ -733,10 +776,9 @@ Strict Rules:
       });
     }
 
-    // --- STEP 3: Generate Every Character's Voice & Place at Exact Timestamps Across Full Video ---
+    // --- STEP 3: Generate Every Character's Voice & Place at Exact Timestamps ---
     document.getElementById("dubBtn").addEventListener("click", async () => {
-      const apiKey = apiKeyInput.value.trim();
-      if (!apiKey || !scannedState) return;
+      if (!getApiKeys().length || !scannedState) return;
 
       const dubBtn = document.getElementById("dubBtn");
       dubBtn.disabled = true;
@@ -757,7 +799,6 @@ Strict Rules:
         const offlineCtx = new OfflineAudioContext(1, Math.ceil(scannedState.durationSec * 24000), 24000);
         const scriptLines = [`✅ Scanned with: ${scannedState.usedModel} | Speakers: ${scannedState.characters.length} | Quality: ${selectedQuality}p\n`];
 
-        // Synthesize each line with its own character's voice and schedule at exact start_ms
         for (let i = 0; i < turns.length; i++) {
           const t = turns[i];
           const presetKey = charVoiceMap[t.character_id] || "casual_male";
@@ -765,21 +806,19 @@ Strict Rules:
 
           const pct = 10 + ((i / turns.length) * 50);
           setProgress(pct, `Generating voice ${i + 1}/${turns.length} (${t.character_id})...`);
-          setLog(`Synthesizing line ${i + 1}/${turns.length} [${(t.start_ms/1000).toFixed(1)}s] (${preset.label})...`);
+          setLog(`Synthesizing block ${i + 1}/${turns.length} [${(t.start_ms/1000).toFixed(1)}s] (${preset.label})...`);
 
           const prompt = `Speak at a clear, natural, unhurried pace in an authentic Indian Hinglish accent (${preset.style}): "${t.hinglish_text.trim()}"`;
-          const clipBuf = await synthesizeSingleClip(apiKey, tempCtx, prompt, preset.geminiVoice);
+          const clipBuf = await synthesizeSingleClip(tempCtx, prompt, preset.geminiVoice);
 
-          // Tiny pacing pause to stay within free-tier RPM
           if (i < turns.length - 1) {
-            await new Promise((r) => setTimeout(r, 950));
+            await new Promise((r) => setTimeout(r, 850));
           }
 
           const src = offlineCtx.createBufferSource();
           src.buffer = clipBuf;
           src.detune.value = preset.detune;
 
-          // Calculate available window before next speaker starts so lines neither rush nor collide
           const startSec = Math.max(0, t.start_ms / 1000);
           const nextStartSec = (i + 1 < turns.length)
             ? Math.max(startSec + 0.5, turns[i + 1].start_ms / 1000)
@@ -789,7 +828,6 @@ Strict Rules:
           let effectiveRate = basePace;
           const naturalDuration = clipBuf.duration / basePace;
           if (naturalDuration > maxAvailableSec) {
-            // Only speed up slightly if it would overlap the next speaker
             effectiveRate = Math.min(1.22, clipBuf.duration / maxAvailableSec);
           }
 

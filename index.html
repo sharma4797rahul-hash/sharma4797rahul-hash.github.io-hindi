@@ -10,9 +10,9 @@
       font-family: system-ui, -apple-system, sans-serif;
       background: #0b1120;
       color: #f1f5f9;
-      max-width: 820px;
+      max-width: 860px;
       margin: 1.5rem auto;
-      padding: 0 1rem;
+      padding: 0 1rem 3rem;
     }
     h2 { margin-bottom: 0.2rem; }
     .sub { color: #94a3b8; font-size: 0.9rem; margin-bottom: 1.25rem; }
@@ -33,16 +33,19 @@
       color: #f8fafc;
       font-size: 0.95rem;
     }
-    .key-row { display: flex; gap: 0.5rem; align-items: center; }
-    .key-row input { flex: 1; }
+    .row-flex { display: flex; gap: 0.5rem; align-items: center; }
+    .row-flex input, .row-flex select { flex: 1; }
     .btn-small {
       width: auto;
       margin-top: 0;
-      padding: 0.7rem 1rem;
+      padding: 0.7rem 0.95rem;
       background: #334155;
       font-size: 0.85rem;
+      font-weight: 600;
       cursor: pointer;
+      white-space: nowrap;
     }
+    .btn-small:hover { background: #475569; }
     button.primary {
       background: #2563eb;
       border: none;
@@ -59,7 +62,7 @@
       margin-top: 1rem;
     }
     button.success:hover { background: #047857; }
-    button:disabled { background: #475569; cursor: not-allowed; opacity: 0.7; }
+    button:disabled { background: #475569; cursor: not-allowed; opacity: 0.65; }
     .badge {
       display: inline-block;
       font-size: 0.75rem;
@@ -69,24 +72,57 @@
       color: #6ee7b7;
       margin-left: 0.4rem;
     }
+    /* Character Casting Rows */
     .cast-row {
       display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 0.85rem;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 0.9rem;
       align-items: center;
       background: #0f172a;
       border: 1px solid #334155;
-      padding: 0.85rem;
+      padding: 0.9rem;
       border-radius: 10px;
       margin-bottom: 0.75rem;
     }
-    @media (max-width: 640px) {
+    @media (max-width: 680px) {
       .cast-row { grid-template-columns: 1fr; }
     }
     .char-title { font-weight: 700; color: #38bdf8; font-size: 0.95rem; }
     .char-vibe { font-size: 0.8rem; color: #94a3b8; margin: 0.2rem 0; }
     .char-sample { font-size: 0.85rem; color: #e2e8f0; font-style: italic; }
-    video { width: 100%; border-radius: 8px; margin-top: 0.75rem; background: #000; }
+
+    /* Progress Bar */
+    .progress-wrap {
+      width: 100%;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      height: 14px;
+      overflow: hidden;
+      margin-top: 1rem;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb, #10b981);
+      transition: width 0.25s ease;
+    }
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      color: #94a3b8;
+      margin-top: 0.35rem;
+    }
+
+    video {
+      width: 100%;
+      max-height: 420px;
+      border-radius: 8px;
+      margin-top: 0.65rem;
+      background: #000;
+      border: 1px solid #334155;
+    }
     #log {
       font-family: ui-monospace, monospace;
       font-size: 0.82rem;
@@ -95,45 +131,72 @@
       background: #0f172a;
       padding: 0.75rem;
       border-radius: 8px;
-      margin-top: 1rem;
+      margin-top: 0.75rem;
       border: 1px solid #334155;
     }
   </style>
 </head>
 <body>
   <h2>🇮🇳 AI Hinglish Video Dubber & Character Caster</h2>
-  <div class="sub">100% Pure GitHub Pages (Zero External Workers) — Natural Indian Hinglish Dubbing</div>
+  <div class="sub">100% Pure GitHub Pages — Preview Original Video, Audition Indian Voices, Choose Quality & Download</div>
 
+  <!-- Step 1: API Key & Video Upload -->
   <div class="card">
     <label>
       1. Google AI Studio API Key
       <span id="keyStatus" class="badge" style="display:none;">Saved in Browser</span>
     </label>
-    <div class="key-row">
-      <input type="password" id="apiKey" placeholder="Paste AIzaSy... once (saved in browser localStorage)" />
+    <div class="row-flex">
+      <input type="password" id="apiKey" placeholder="Paste AIzaSy... once (saved locally in browser)" />
       <button type="button" class="btn-small" id="clearKeyBtn">Clear</button>
     </div>
 
     <label>2. Upload Video Clip (.mp4, recommended under 45s)</label>
     <input type="file" id="videoFile" accept="video/mp4,video/*" />
 
+    <!-- Playable Source Video Preview -->
+    <div id="sourcePreviewWrap" style="display:none;">
+      <label>Original Uploaded Video Preview (Listen to original voices here):</label>
+      <video id="sourceVideo" controls playsinline></video>
+    </div>
+
     <button class="primary" id="scanBtn">🔍 Step 1: Scan Video & Detect Characters</button>
-    <div id="log">Ready. Paste your API key once, pick a video, and click Scan.</div>
+
+    <!-- Visual Progress Bar -->
+    <div class="progress-wrap">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+    <div class="progress-meta">
+      <span id="progressText">Idle</span>
+      <span id="progressPct">0%</span>
+    </div>
+
+    <div id="log">Ready. Paste your API key once, pick a video to preview it, and click Scan.</div>
   </div>
 
+  <!-- Step 2: Character Casting & Video Quality Settings -->
   <div class="card" id="castingCard" style="display:none;">
-    <h3 style="margin-top:0;">🎭 Step 2: Cast Indian Voices for Detected Speakers</h3>
+    <h3 style="margin-top:0;">🎭 Step 2: Audition & Cast Indian Voices</h3>
     <div id="castingList"></div>
+
+    <label>Output Video Quality (Set before generating & downloading):</label>
+    <select id="qualitySelect">
+      <option value="1080">1080p Full HD — High Bitrate (8 Mbps)</option>
+      <option value="720" selected>720p HD — Balanced Speed & Quality (4 Mbps)</option>
+      <option value="480">480p SD — Fast Mobile Render / Small File (1.5 Mbps)</option>
+    </select>
+
     <button class="success" id="dubBtn">🎬 Step 3: Generate Hinglish Dubbed Video</button>
   </div>
 
+  <!-- Step 3: Playable Dubbed Video Output & Download -->
   <div class="card" id="resultCard" style="display:none;">
-    <label>Final Hinglish Dubbed Video</label>
+    <h3 style="margin-top:0;">✅ Dubbed Video Ready (Preview Before Downloading)</h3>
     <video id="outVideo" controls playsinline></video>
-    <a id="downloadLink" download="hinglish_dubbed.webm">
-      <button class="primary" type="button">⬇️ Download Dubbed Video</button>
+    <a id="downloadLink" download="hinglish_dubbed.webm" style="text-decoration:none;">
+      <button class="primary" type="button" id="downloadBtn">⬇️ Download Dubbed Video</button>
     </a>
-    <label>Final Hinglish Script</label>
+    <label>Generated Hinglish Script</label>
     <textarea id="scriptBox" rows="8" readonly></textarea>
   </div>
 
@@ -141,55 +204,79 @@
     const apiKeyInput = document.getElementById("apiKey");
     const keyStatus = document.getElementById("keyStatus");
     const logEl = document.getElementById("log");
-    const setLog = (msg) => { logEl.textContent = msg; };
+    const progressFill = document.getElementById("progressFill");
+    const progressText = document.getElementById("progressText");
+    const progressPct = document.getElementById("progressPct");
 
     let scannedState = null;
+    let sourceBlobUrl = null;
+    let outputBlobUrl = null;
 
+    function setProgress(pct, label) {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      progressFill.style.width = clamped + "%";
+      progressPct.textContent = clamped + "%";
+      if (label) progressText.textContent = label;
+    }
+
+    function setLog(msg) {
+      logEl.textContent = msg;
+    }
+
+    // Curated Indian Hinglish Voice Presets with Demo Lines for Auditioning
     const VOICE_PRESETS = {
       "hero_male": {
         label: "🇮🇳 Young Hero / Main Male (Energetic)",
         voiceName: "Puck",
-        style: "Speak in natural, energetic young Indian Hinglish (Delhi/Mumbai urban accent), expressive and confident",
-        detune: 50
+        style: "Speak in natural, energetic young Indian Hinglish (Delhi/Mumbai urban accent), confident and expressive",
+        detune: 50,
+        demoText: "अरे यार, टेंशन मत ले! इस बार तो गेम हम ही जीतेंगे, बिल्कुल फुल पावर के साथ!"
       },
       "casual_male": {
         label: "🇮🇳 Casual Natural Male (Friend / Everyday)",
         voiceName: "Charon",
         style: "Speak in relaxed, natural everyday Indian Hinglish with an authentic Indian accent",
-        detune: 0
+        detune: 0,
+        demoText: "भाई सच बताऊं तो मुझे भी पहले यही लगा था, पर अब पूरा सीन ही चेंज हो गया है।"
       },
       "deep_male": {
         label: "🇮🇳 Deep Serious / Villain / Boss Male",
         voiceName: "Fenrir",
         style: "Speak in a deep, serious, authoritative Indian Hinglish voice with dramatic weight",
-        detune: -180
+        detune: -180,
+        demoText: "तुम्हें क्या लगा था, तुम मेरे प्लान को इतनी आसानी से रोक लोगे? ये तो बस शुरुआत है।"
       },
       "calm_male": {
         label: "🇮🇳 Calm / Elder / Narrator Male",
         voiceName: "Orus",
         style: "Speak in a calm, composed, mature Indian Hinglish voice",
-        detune: -80
+        detune: -80,
+        demoText: "हर फैसले की एक कीमत होती है, और सही वक्त आने पर सच्चाई सबके सामने आ ही जाती है।"
       },
       "energetic_female": {
         label: "🇮🇳 Young Energetic Female (Main Lead)",
         voiceName: "Aoede",
         style: "Speak in natural, expressive young Indian Hinglish with a lively urban Indian female accent",
-        detune: 60
+        detune: 60,
+        demoText: "हेल्लो! तुम इतनी देर से कहाँ थे? जल्दी चलो, वरना पूरा प्लान मिस हो जाएगा!"
       },
       "soft_female": {
         label: "🇮🇳 Warm / Soft / Caring Female",
         voiceName: "Kore",
         style: "Speak in a warm, gentle, natural Indian Hinglish female voice",
-        detune: 0
+        detune: 0,
+        demoText: "फ़िक्र मत करो, सब ठीक हो जाएगा। मैं हमेशा तुम्हारे साथ खड़ी हूँ।"
       },
       "bold_female": {
         label: "🇮🇳 Bold / Mature / Serious Female",
         voiceName: "Leda",
         style: "Speak in a confident, sharp, mature Indian Hinglish female voice",
-        detune: -120
+        detune: -120,
+        demoText: "मुझे एक्सक्यूज़ेस नहीं, रिज़ल्ट्स चाहिए। आज के बाद कोई गलती नहीं होनी चाहिए।"
       }
     };
 
+    // --- API Key LocalStorage Sync ---
     function syncKeyUI() {
       const saved = localStorage.getItem("gemini_api_key") || "";
       apiKeyInput.value = saved;
@@ -210,6 +297,18 @@
       setLog("API key cleared from browser storage.");
     });
 
+    // --- Playable Source Video Immediately Upon Upload ---
+    document.getElementById("videoFile").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
+      sourceBlobUrl = URL.createObjectURL(file);
+      const srcVid = document.getElementById("sourceVideo");
+      srcVid.src = sourceBlobUrl;
+      document.getElementById("sourcePreviewWrap").style.display = "block";
+      setLog(`Loaded "${file.name}". You can watch the original video above or click Step 1 to scan speakers.`);
+    });
+
     function arrayBufferToBase64(buffer) {
       let binary = "";
       const bytes = new Uint8Array(buffer);
@@ -220,7 +319,6 @@
       return btoa(binary);
     }
 
-    // Native browser audio extraction (downsamples to 16kHz mono WAV with zero Web Workers)
     async function extractCompactWavBase64(videoFile) {
       const arrayBuf = await videoFile.arrayBuffer();
       const decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -289,6 +387,99 @@
       return new Uint8Array(out);
     }
 
+    // --- Robust TTS Synthesis (Fixes Empty Audio + Supports Audition Previews) ---
+    async function synthesizeHinglishLine(apiKey, audioCtx, text, presetKey) {
+      const preset = VOICE_PRESETS[presetKey] || VOICE_PRESETS.casual_male;
+      const ttsModels = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"];
+      let lastErr = "";
+
+      for (const ttsModel of ttsModels) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{
+                parts: [{
+                  text: `${preset.style}: "${text}"`
+                }]
+              }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: preset.voiceName }
+                  }
+                }
+              }
+            })
+          }
+        );
+
+        if (res.ok) {
+          const data = await res.json();
+          const parts = data.candidates?.[0]?.content?.parts || [];
+          const audioPart = parts.find((p) => p.inlineData && p.inlineData.data);
+
+          if (!audioPart) {
+            const reason = data.candidates?.[0]?.finishReason || "NO_AUDIO_PART";
+            lastErr = `${ttsModel} returned no audio (${reason})`;
+            continue;
+          }
+
+          const binStr = atob(audioPart.inlineData.data);
+          const bytes = new Uint8Array(binStr.length);
+          for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+          const mime = audioPart.inlineData.mimeType || "";
+          if (mime.includes("wav") || mime.includes("mp3") || mime.includes("ogg")) {
+            const buffer = await audioCtx.decodeAudioData(bytes.buffer.slice(0));
+            return { buffer, detune: preset.detune, label: preset.label };
+          } else {
+            const wavBytes = pcm16ToWav(bytes, 24000);
+            const buffer = await audioCtx.decodeAudioData(wavBytes.buffer);
+            return { buffer, detune: preset.detune, label: preset.label };
+          }
+        } else {
+          lastErr = `HTTP ${res.status} (${ttsModel}): ${await res.text()}`;
+        }
+      }
+      throw new Error(`TTS failed: ${lastErr}`);
+    }
+
+    // --- Play Voice Audition Sample When User Clicks "🔊 Hear" ---
+    async function previewSelectedVoice(selectEl, btnEl, sampleLine) {
+      const apiKey = apiKeyInput.value.trim();
+      if (!apiKey) return alert("Please paste your Google AI Studio API key first.");
+
+      const presetKey = selectEl.value;
+      const preset = VOICE_PRESETS[presetKey] || VOICE_PRESETS.casual_male;
+      const textToSpeak = (sampleLine && sampleLine.trim()) ? sampleLine.trim() : preset.demoText;
+
+      const origBtnText = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = "⏳ Loading...";
+      setLog(`Generating voice audition for ${preset.label}...`);
+
+      try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+        const { buffer, detune } = await synthesizeHinglishLine(apiKey, audioCtx, textToSpeak, presetKey);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buffer;
+        src.detune.value = detune;
+        src.connect(audioCtx.destination);
+        src.start(0);
+        setLog(`🔊 Playing sample for ${preset.label}: "${textToSpeak}"`);
+        src.onended = () => audioCtx.close();
+      } catch (err) {
+        setLog("❌ Voice Preview Error:\n" + err.message);
+      } finally {
+        btnEl.disabled = false;
+        btnEl.textContent = origBtnText;
+      }
+    }
+
     // --- STEP 1: Scan Video & Detect Characters + Natural Hinglish Script ---
     document.getElementById("scanBtn").addEventListener("click", async () => {
       const apiKey = apiKeyInput.value.trim();
@@ -303,12 +494,14 @@
       document.getElementById("resultCard").style.display = "none";
 
       try {
+        setProgress(20, "Extracting audio from video...");
         setLog("1/2 Extracting audio directly in browser...");
         const { wavBase64, durationSec } = await extractCompactWavBase64(file);
 
+        setProgress(55, "Scanning speakers & translating to Hinglish...");
         setLog("2/2 AI scanning speakers & writing natural Hinglish script...");
         const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"];
-        const prompt = `You are an Indian anime/webtoon dubbing director. Listen to this audio carefully and return ONLY a valid JSON object with this exact structure:
+        const prompt = `You are an Indian anime/webtoon dubbing director. Listen to this audio carefully (whether original audio is Chinese, Japanese, Korean, or English) and return ONLY a valid JSON object with this exact structure:
 {
   "characters": [
     {
@@ -379,8 +572,10 @@ Rules:
 
         renderCastingUI(scannedState.characters);
         document.getElementById("castingCard").style.display = "block";
-        setLog(`✅ Found ${scannedState.characters.length} speaker(s) using ${usedModel}. Cast voices below!`);
+        setProgress(100, "Scan complete!");
+        setLog(`✅ Found ${scannedState.characters.length} speaker(s) using ${usedModel}. Click '🔊 Hear' to audition voices, pick quality, and generate!`);
       } catch (err) {
+        setProgress(0, "Scan failed");
         setLog("❌ Scan Error:\n" + err.message);
       } finally {
         scanBtn.disabled = false;
@@ -416,65 +611,34 @@ Rules:
           </div>
           <div>
             <label style="margin-top:0;">Select Hinglish Voice:</label>
-            <select data-char-id="${char.character_id}" class="voice-select">
-              ${optionsHtml}
-            </select>
+            <div class="row-flex">
+              <select data-char-id="${char.character_id}" class="voice-select">
+                ${optionsHtml}
+              </select>
+              <button type="button" class="btn-small preview-btn">🔊 Hear</button>
+            </div>
           </div>
         `;
+
+        const selectEl = row.querySelector(".voice-select");
+        const previewBtn = row.querySelector(".preview-btn");
+        previewBtn.addEventListener("click", () => {
+          previewSelectedVoice(selectEl, previewBtn, char.sample_hinglish_line);
+        });
+
         container.appendChild(row);
       });
     }
 
-    async function synthesizeHinglishLine(apiKey, audioCtx, text, presetKey) {
-      const preset = VOICE_PRESETS[presetKey] || VOICE_PRESETS.casual_male;
-      const ttsModels = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
-      let lastErr = "";
+    // --- Quality-Aware Video + Dubbed Audio Muxer ---
+    async function mergeVideoAndDubbedAudio(videoFile, dubbedAudioBuffer, targetHeight, onProgress) {
+      const qualitySettings = {
+        "1080": { maxH: 1080, bitrate: 8_000_000 },
+        "720":  { maxH: 720,  bitrate: 4_000_000 },
+        "480":  { maxH: 480,  bitrate: 1_500_000 }
+      };
+      const qCfg = qualitySettings[targetHeight] || qualitySettings["720"];
 
-      for (const ttsModel of ttsModels) {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{
-                parts: [{
-                  text: `Director note: ${preset.style}. Read the following Hinglish dialogue naturally like a native Indian voice actor:\n"${text}"`
-                }]
-              }],
-              generationConfig: {
-                responseModalities: ["AUDIO"],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: preset.voiceName }
-                  }
-                }
-              }
-            })
-          }
-        );
-
-        if (res.ok) {
-          const data = await res.json();
-          const inlineAudio = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-          if (!inlineAudio?.data) throw new Error("Empty audio returned.");
-
-          const binStr = atob(inlineAudio.data);
-          const bytes = new Uint8Array(binStr.length);
-          for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-
-          const wavBytes = pcm16ToWav(bytes, 24000);
-          const buffer = await audioCtx.decodeAudioData(wavBytes.buffer);
-          return { buffer, detune: preset.detune, label: preset.label };
-        } else {
-          lastErr = await res.text();
-        }
-      }
-      throw new Error(`TTS failed: ${lastErr}`);
-    }
-
-    // Native browser video + dubbed AudioBuffer muxer using Canvas + MediaRecorder (zero FFmpeg workers)
-    async function mergeVideoAndDubbedAudio(videoFile, dubbedAudioBuffer, onProgress) {
       return new Promise((resolve, reject) => {
         const videoEl = document.createElement("video");
         videoEl.src = URL.createObjectURL(videoFile);
@@ -483,9 +647,13 @@ Rules:
 
         videoEl.onloadedmetadata = async () => {
           try {
+            const origW = videoEl.videoWidth || 1280;
+            const origH = videoEl.videoHeight || 720;
+            const scale = origH > qCfg.maxH ? (qCfg.maxH / origH) : 1;
+
             const canvas = document.createElement("canvas");
-            canvas.width = videoEl.videoWidth || 1280;
-            canvas.height = videoEl.videoHeight || 720;
+            canvas.width = Math.round((origW * scale) / 2) * 2;
+            canvas.height = Math.round((origH * scale) / 2) * 2;
             const ctx = canvas.getContext("2d");
 
             const liveAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -504,7 +672,10 @@ Rules:
               ? "video/webm;codecs=vp9,opus"
               : (MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm");
 
-            const recorder = new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 4_000_000 });
+            const recorder = new MediaRecorder(combinedStream, {
+              mimeType,
+              videoBitsPerSecond: qCfg.bitrate
+            });
             const chunks = [];
             recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
 
@@ -551,6 +722,7 @@ Rules:
 
       const dubBtn = document.getElementById("dubBtn");
       dubBtn.disabled = true;
+      document.getElementById("resultCard").style.display = "none";
 
       try {
         const charVoiceMap = {};
@@ -558,16 +730,19 @@ Rules:
           charVoiceMap[sel.dataset.charId] = sel.value;
         });
 
+        const selectedQuality = document.getElementById("qualitySelect").value;
         const tempCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
         const offlineCtx = new OfflineAudioContext(1, Math.ceil(scannedState.durationSec * 24000), 24000);
 
         const turns = scannedState.turns;
-        const scriptLines = [`✅ Scanned with: ${scannedState.usedModel}\n`];
+        const scriptLines = [`✅ Scanned with: ${scannedState.usedModel} | Quality: ${selectedQuality}p\n`];
 
         for (let i = 0; i < turns.length; i++) {
           const t = turns[i];
           if (!t.hinglish_text?.trim()) continue;
 
+          const pct = 5 + ((i / Math.max(1, turns.length)) * 65);
+          setProgress(pct, `Synthesizing voice ${i + 1}/${turns.length}...`);
           const chosenPreset = charVoiceMap[t.character_id] || "casual_male";
           setLog(`Generating Hinglish voice ${i + 1}/${turns.length} (${t.character_id})...`);
 
@@ -577,6 +752,9 @@ Rules:
             t.hinglish_text.trim(),
             chosenPreset
           );
+
+          // Tiny pause to stay comfortably inside free-tier per-minute TTS limits
+          await new Promise((r) => setTimeout(r, 1100));
 
           const src = offlineCtx.createBufferSource();
           src.buffer = buffer;
@@ -592,25 +770,35 @@ Rules:
           scriptLines.push(`[${(t.start_ms / 1000).toFixed(1)}s] ${t.character_id} (${label}): ${t.hinglish_text}`);
         }
 
+        setProgress(72, "Mixing final Hinglish audio track...");
         const mixedBuffer = await offlineCtx.startRendering();
         await tempCtx.close();
 
-        setLog("Syncing Hinglish audio with video (0%)...");
+        setProgress(75, `Rendering ${selectedQuality}p video (0%)...`);
         const { blob, ext } = await mergeVideoAndDubbedAudio(
           scannedState.videoFile,
           mixedBuffer,
-          (pct) => setLog(`Syncing Hinglish audio with video (${pct}%)...`)
+          selectedQuality,
+          (renderPct) => {
+            const overall = 75 + (renderPct * 0.24);
+            setProgress(overall, `Rendering ${selectedQuality}p video (${renderPct}%)...`);
+          }
         );
 
-        const videoUrl = URL.createObjectURL(blob);
-        document.getElementById("outVideo").src = videoUrl;
+        if (outputBlobUrl) URL.revokeObjectURL(outputBlobUrl);
+        outputBlobUrl = URL.createObjectURL(blob);
+
+        document.getElementById("outVideo").src = outputBlobUrl;
         const dl = document.getElementById("downloadLink");
-        dl.href = videoUrl;
-        dl.download = `hinglish_dubbed.${ext}`;
+        dl.href = outputBlobUrl;
+        dl.download = `hinglish_dubbed_${selectedQuality}p.${ext}`;
         document.getElementById("scriptBox").value = scriptLines.join("\n");
         document.getElementById("resultCard").style.display = "block";
-        setLog("✅ Hinglish dub complete! Play or download your video below.");
+
+        setProgress(100, "Complete!");
+        setLog(`✅ Hinglish dub complete (${selectedQuality}p)! Watch the video below before downloading.`);
       } catch (err) {
+        setProgress(0, "Generation failed");
         setLog("❌ Dubbing Error:\n" + err.message);
       } finally {
         dubBtn.disabled = false;
